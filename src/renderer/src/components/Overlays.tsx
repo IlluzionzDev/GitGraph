@@ -21,6 +21,8 @@ function Modal({ title, className = '', onClose, children }: { title: string; cl
     element?.showModal()
     element?.querySelector<HTMLElement>('[data-autofocus]')?.focus()
     return () => {
+      // Nothing outside an open modal dialog can take the focus.
+      element?.close()
       if (previous instanceof HTMLElement) previous.focus()
     }
   }, [])
