@@ -9,6 +9,7 @@ import { run } from '../store/actions'
 import { setView } from '../store/repos'
 import { useRepo, useRepoPath } from '../store/state'
 import { Empty, IconButton, Splitter } from './bits'
+import { tip } from './Tooltip'
 
 type Conflict = Extract<MergeSegment, { kind: 'conflict' }>
 type Side = ConflictPick['side']
@@ -83,6 +84,8 @@ function ConflictSide({ conflict, side, picks, disabled, onChange }: SideProps) 
   )
 }
 
+const EDITED = 'You have edited the result by hand. Drop those edits to use this again.'
+
 function TextMerge({ content, onResolve }: { content: ConflictContent; onResolve: (r: Resolution) => void }) {
   const operation = useRepo((r) => r.meta.operation)
   const ours = operation?.ours ?? 'current'
@@ -115,6 +118,8 @@ function TextMerge({ content, onResolve }: { content: ConflictContent; onResolve
     setNeither(new Set(conflicts.filter((c) => c[side].length === 0).map((c) => c.id)))
     setPicks(Object.fromEntries(conflicts.map((c) => [c.id, c[side].map((_, line) => ({ side, line }))])))
   }
+  const takeAllHint = (from: string): string =>
+    manual === null ? `Settles every conflict in this file with the version from ${from}.` : EDITED
   const step = (by: number): void => {
     if (conflicts.length === 0) return
     position.current = (position.current + by + conflicts.length) % conflicts.length
@@ -124,8 +129,8 @@ function TextMerge({ content, onResolve }: { content: ConflictContent; onResolve
   return (
     <>
       <div className="merge-heads">
-        <div className="is-ours"><b>A</b> <span className="ellipsis">{ours}</span><button type="button" className="text-button" disabled={manual !== null} onClick={() => takeAll('ours')}>Take all of A</button></div>
-        <div className="is-theirs"><b>B</b> <span className="ellipsis">{theirs}</span><button type="button" className="text-button" disabled={manual !== null} onClick={() => takeAll('theirs')}>Take all of B</button></div>
+        <div className="is-ours"><b>A</b> <span className="ellipsis">{ours}</span><button type="button" className="text-button" disabled={manual !== null} {...tip('Take all of A', { text: takeAllHint(ours) })} onClick={() => takeAll('ours')}>Take all of A</button></div>
+        <div className="is-theirs"><b>B</b> <span className="ellipsis">{theirs}</span><button type="button" className="text-button" disabled={manual !== null} {...tip('Take all of B', { text: takeAllHint(theirs) })} onClick={() => takeAll('theirs')}>Take all of B</button></div>
       </div>
       <div className="scroll merge-body" ref={top}>
         {segments.map((segment, i) =>
@@ -140,6 +145,7 @@ function TextMerge({ content, onResolve }: { content: ConflictContent; onResolve
                   type="button"
                   className="text-button"
                   disabled={manual !== null}
+                  {...tip('Take neither', { text: manual === null ? 'Leaves both versions of this part out of the file.' : EDITED })}
                   onClick={() => {
                     setPicks((old) => ({ ...old, [segment.id]: [] }))
                     setNeither((old) => new Set([...old, segment.id]))
@@ -164,7 +170,7 @@ function TextMerge({ content, onResolve }: { content: ConflictContent; onResolve
           <span className={unresolved > 0 ? 'is-conflict' : 'is-added'}>
             {unresolved > 0 ? `${plural(unresolved, 'conflict')} left` : 'All conflicts resolved'}
           </span>
-          {manual !== null && <button type="button" className="text-button" onClick={() => setManual(null)}>Drop my edits and use picks</button>}
+          {manual !== null && <button type="button" className="text-button" {...tip('Drop my edits', { text: 'Builds the result from the picks above again. What you typed below is lost.' })} onClick={() => setManual(null)}>Drop my edits and use picks</button>}
           <span className="spacer" />
           <IconButton label="Previous conflict" onClick={() => step(-1)}><ArrowUp size={14} /></IconButton>
           <IconButton label="Next conflict" onClick={() => step(1)}><ArrowDown size={14} /></IconButton>
@@ -172,6 +178,7 @@ function TextMerge({ content, onResolve }: { content: ConflictContent; onResolve
             type="button"
             className="button is-small is-primary"
             disabled={unresolved > 0 || (manual === null && open.length > 0)}
+            {...tip('Save and mark resolved', { text: unresolved > 0 ? 'Choose what to keep for every conflict first, or edit the result by hand.' : 'Writes the result to the file and stages it.' })}
             onClick={() => onResolve({ kind: 'content', text })}
           >
             Save and mark resolved
@@ -211,11 +218,11 @@ export function MergeView({ file }: { file: string }) {
   return (
     <div className="merge">
       <div className="view-head">
-        <IconButton label="Back to graph" onClick={() => setView(path, { kind: 'graph' })}><ArrowLeft size={16} /></IconButton>
+        <IconButton label="Back to graph" hint="The conflict stays open until you resolve it." onClick={() => setView(path, { kind: 'graph' })}><ArrowLeft size={16} /></IconButton>
         <TriangleAlert size={15} className="is-conflict" />
         <div className="view-title"><span className="ellipsis">{file}</span></div>
         <span className="spacer" />
-        <button type="button" className="button is-small" title="Use the file as it is on disk, for example after editing it elsewhere" onClick={() => resolve({ kind: 'as-is' })}>
+        <button type="button" className="button is-small" {...tip('Mark resolved as is', { text: 'Uses the file as it is on disk, for example after you fixed it in your editor.' })} onClick={() => resolve({ kind: 'as-is' })}>
           Mark resolved as is
         </button>
       </div>

@@ -11,6 +11,7 @@ import { goToCommit, openRepo } from '../store/repos'
 import { getApp, getRepo, setApp, useApp, type DialogSpec, type Field, type FieldValue, type MenuItem, type Toast } from '../store/state'
 import { copy, dismissToast, openMenu, showError, updateSettings } from '../store/ui'
 import { IconButton, Kbd } from './bits'
+import { tip } from './Tooltip'
 
 /** A modal using the native dialog element, which handles focus and Escape. */
 function Modal({ title, className = '', onClose, children }: { title: string; className?: string; onClose: () => void; children: ReactNode }) {
@@ -206,6 +207,7 @@ function MenuList({ items, x, y, onClose, nested }: { items: MenuItem[]; x: numb
               className={item.danger ? 'is-danger' : ''}
               aria-haspopup={item.submenu ? 'menu' : undefined}
               data-open={sub?.index === index || undefined}
+              {...(item.hint && tip('', { text: item.hint, slow: true, beside: true }))}
               onMouseEnter={(event) => (item.submenu ? openSub(index, event.currentTarget) : setSub(null))}
               onClick={(event) => {
                 if (item.submenu) return openSub(index, event.currentTarget)

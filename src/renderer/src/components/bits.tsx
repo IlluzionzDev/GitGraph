@@ -2,9 +2,12 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { initials } from '../lib/format'
 import { formatKey } from '../lib/keys'
 import { commandKeys } from '../store/commands'
+import { tip } from './Tooltip'
 
 interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   label: string
+  /** Explains the button in its tooltip, under the label. */
+  hint?: string | undefined
   /** Command whose shortcut is shown in the tooltip. */
   command?: string
   active?: boolean
@@ -12,15 +15,14 @@ interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 /** A button with only an icon. The label is its tooltip and accessible name. */
-export function IconButton({ label, command, active, className = '', children, ...rest }: IconButtonProps) {
-  const keys = command && commandKeys(command)
+export function IconButton({ label, hint, command, active, className = '', children, ...rest }: IconButtonProps) {
   return (
     <button
       type="button"
       className={`icon-button ${active ? 'is-active' : ''} ${className}`}
       aria-label={label}
       aria-pressed={active}
-      title={keys ? `${label} (${formatKey(keys)})` : label}
+      {...tip(label, { text: hint, keys: command && commandKeys(command) })}
       {...rest}
     >
       {children}

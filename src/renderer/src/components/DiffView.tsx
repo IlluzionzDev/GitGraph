@@ -16,13 +16,15 @@ import type { DiffPayload, DiffSource } from '../../../shared/types'
 import { errorInfo, git } from '../lib/api'
 import { plural, shortSha, splitPath } from '../lib/format'
 import { useHighlight, type Highlighted } from '../lib/highlight'
+import { discardHint } from '../lib/hints'
 import { useRowWindow } from '../lib/useRowWindow'
 import { applyLines, discard, stage, unstage } from '../store/actions'
-import { registerDiffKeys } from '../store/commands'
+import { commandKeys, registerDiffKeys } from '../store/commands'
 import { setView } from '../store/repos'
 import { getRepo, useApp, useRepo, useRepoPath } from '../store/state'
 import { updateSettings } from '../store/ui'
 import { Empty, IconButton } from './bits'
+import { tip } from './Tooltip'
 
 const usePrefs = create<{ ignoreWhitespace: boolean; fullFile: boolean }>()(() => ({ ignoreWhitespace: false, fullFile: false }))
 
@@ -136,7 +138,7 @@ const Code = memo(function Code({ line, side, selected, selectable, dataKey, bef
       </div>
       <div className="code">
         <pre>{renderText(text, source?.lines?.[(number ?? 0) - 1], source?.colors ?? [], marks)}</pre>
-        {line.noNewline && <span className="no-newline" title="No newline at end of file">⊘</span>}
+        {line.noNewline && <span className="no-newline" {...tip('No newline at end of file')}>⊘</span>}
       </div>
     </div>
   )
@@ -224,6 +226,15 @@ export function DiffView({ source, embedded }: { source: DiffSource; embedded?: 
     else if (file) void (working === 'staged' ? unstage : stage)(path, [file])
   }, [working, picked, act, file, path])
 
+  const stageTip = (what: 'file' | 'lines') =>
+    tip(`${working === 'staged' ? 'Unstage' : 'Stage'} ${what}`, {
+      text:
+        working === 'staged'
+          ? `Takes ${what === 'file' ? 'this file' : 'the selected lines'} out of the next commit. The changes stay in your files.`
+          : `Adds ${what === 'file' ? 'this file' : 'only the selected lines'} to the next commit.`,
+      keys: commandKeys('diff.stage')
+    })
+
   const additions = diff?.hunks.reduce((n, h) => n + h.lines.filter((l) => l.kind === 'add').length, 0) ?? 0
   const deletions = diff?.hunks.reduce((n, h) => n + h.lines.filter((l) => l.kind === 'del').length, 0) ?? 0
   const { dir, name } = splitPath(source.path)
@@ -273,7 +284,7 @@ export function DiffView({ source, embedded }: { source: DiffSource; embedded?: 
           </IconButton>
         )}
         <div className="view-title">
-          <span className="ellipsis" title={source.path}><span className="muted">{dir}</span>{name}</span>
+          <span className="ellipsis" {...tip(source.path, { slow: true })}><span className="muted">{dir}</span>{name}</span>
           <span className="muted">{describe(source)}</span>
         </div>
         <span className="file-stat">
@@ -284,25 +295,25 @@ export function DiffView({ source, embedded }: { source: DiffSource; embedded?: 
         {picked.size > 0 && working ? (
           <>
             <span className="muted">{plural(picked.size, 'line')} selected</span>
-            {working === 'unstaged' && <button type="button" className="button is-small is-danger" onClick={() => act(picked, 'discard')}>Discard lines</button>}
-            <button type="button" className="button is-small is-primary" onClick={primary}>{working === 'staged' ? 'Unstage lines' : 'Stage lines'}</button>
+            {working === 'unstaged' && <button type="button" className="button is-small is-danger" {...tip('Discard lines', { text: 'Removes the selected changes from the file. You can undo this.' })} onClick={() => act(picked, 'discard')}>Discard lines</button>}
+            <button type="button" className="button is-small is-primary" {...stageTip('lines')} onClick={primary}>{working === 'staged' ? 'Unstage lines' : 'Stage lines'}</button>
           </>
         ) : (
           file && (
             <>
-              {working === 'unstaged' && <button type="button" className="button is-small" onClick={() => void discard(path, [file])}>Discard file</button>}
-              <button type="button" className="button is-small is-primary" title="Press S" onClick={primary}>{working === 'staged' ? 'Unstage file' : 'Stage file'}</button>
+              {working === 'unstaged' && <button type="button" className="button is-small" {...tip('Discard file', { text: discardHint([file]) })} onClick={() => void discard(path, [file])}>Discard file</button>}
+              <button type="button" className="button is-small is-primary" {...stageTip('file')} onClick={primary}>{working === 'staged' ? 'Unstage file' : 'Stage file'}</button>
             </>
           )
         )}
         <span className="head-divider" />
-        <IconButton label={prefs.fullFile ? 'Show only changes' : 'Show full file'} active={prefs.fullFile} onClick={() => usePrefs.setState({ fullFile: !prefs.fullFile })}><FileText size={15} /></IconButton>
-        <IconButton label="Ignore whitespace" active={prefs.ignoreWhitespace} onClick={() => usePrefs.setState({ ignoreWhitespace: !prefs.ignoreWhitespace })}><Pilcrow size={15} /></IconButton>
-        <IconButton label={split ? 'Unified view' : 'Split view'} command="diff.split" onClick={() => updateSettings({ diffSplit: !split })}>{split ? <Rows2 size={15} /> : <Columns2 size={15} />}</IconButton>
+        <IconButton label={prefs.fullFile ? 'Show only changes' : 'Show full file'} hint={prefs.fullFile ? 'Hides the parts of the file that did not change.' : 'Also shows the parts of the file that did not change.'} active={prefs.fullFile} onClick={() => usePrefs.setState({ fullFile: !prefs.fullFile })}><FileText size={15} /></IconButton>
+        <IconButton label="Ignore whitespace" hint={prefs.ignoreWhitespace ? 'On. Click to see changes to spaces and tabs again.' : 'Hides changes that only touch spaces and tabs.'} active={prefs.ignoreWhitespace} onClick={() => usePrefs.setState({ ignoreWhitespace: !prefs.ignoreWhitespace })}><Pilcrow size={15} /></IconButton>
+        <IconButton label={split ? 'Unified view' : 'Split view'} hint={split ? 'Shows old and new lines in one column.' : 'Shows the old version on the left and the new one on the right.'} command="diff.split" onClick={() => updateSettings({ diffSplit: !split })}>{split ? <Rows2 size={15} /> : <Columns2 size={15} />}</IconButton>
         {!embedded && file?.status !== '?' && (
           <>
-            <IconButton label="File history" onClick={() => setView(path, { kind: 'history', path: source.path, rev })}><History size={15} /></IconButton>
-            <IconButton label="Blame" onClick={() => setView(path, { kind: 'blame', path: source.path, rev })}><UserRound size={15} /></IconButton>
+            <IconButton label="File history" hint="Lists every commit that changed this file." onClick={() => setView(path, { kind: 'history', path: source.path, rev })}><History size={15} /></IconButton>
+            <IconButton label="Blame" hint="Shows who last changed each line, and in which commit." onClick={() => setView(path, { kind: 'blame', path: source.path, rev })}><UserRound size={15} /></IconButton>
           </>
         )}
       </div>
@@ -463,8 +474,8 @@ function Lines({ diff, model, split, before, after, fontSize, tabSize, working, 
                   </span>
                   {working === 'unstaged' && (
                     <>
-                      <button type="button" className="text-button is-danger" onClick={() => onAct(hunkKeys(diff, row.hunk), 'discard')}>Discard hunk</button>
-                      <button type="button" className="text-button" onClick={() => onAct(hunkKeys(diff, row.hunk), 'stage')}>Stage hunk</button>
+                      <button type="button" className="text-button is-danger" {...tip('Discard hunk', { text: 'Removes this block of changes from the file. You can undo this.' })} onClick={() => onAct(hunkKeys(diff, row.hunk), 'discard')}>Discard hunk</button>
+                      <button type="button" className="text-button" {...tip('Stage hunk', { text: 'Adds only this block of changes to the next commit. To pick single lines, click or drag over their numbers.' })} onClick={() => onAct(hunkKeys(diff, row.hunk), 'stage')}>Stage hunk</button>
                     </>
                   )}
                   {working === 'staged' && <button type="button" className="text-button" onClick={() => onAct(hunkKeys(diff, row.hunk), 'unstage')}>Unstage hunk</button>}
@@ -491,8 +502,8 @@ function Lines({ diff, model, split, before, after, fontSize, tabSize, working, 
       </div>
       {changes.length > 1 && (
         <div className="change-steps">
-          <IconButton label="Previous change (Shift+N)" onClick={() => stepChange(-1)}><ArrowUp size={14} /></IconButton>
-          <IconButton label="Next change (N)" onClick={() => stepChange(1)}><ArrowDown size={14} /></IconButton>
+          <IconButton label="Previous change" command="diff.previousChange" onClick={() => stepChange(-1)}><ArrowUp size={14} /></IconButton>
+          <IconButton label="Next change" command="diff.nextChange" onClick={() => stepChange(1)}><ArrowDown size={14} /></IconButton>
         </div>
       )}
     </div>

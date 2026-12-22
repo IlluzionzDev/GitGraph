@@ -3,6 +3,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, type MouseEvent } from 'reac
 import type { GraphEdge, GraphRow } from '../../../shared/graph'
 import type { Commit, RefInfo } from '../../../shared/types'
 import { formatDate, fullDate, initials, laneColor, plural, shortSha } from '../lib/format'
+import { refHint } from '../lib/hints'
 import { useRowWindow } from '../lib/useRowWindow'
 import { checkoutRef } from '../store/actions'
 import { commitMenu, refMenu, wipMenu } from '../store/menus'
@@ -11,6 +12,7 @@ import { WIP, getRepo, hasWipRow, useApp, useRepo, useRepoPath } from '../store/
 import { openMenu, updateSettings } from '../store/ui'
 import { Empty, Splitter } from './bits'
 import { refDragProps } from './Sidebar'
+import { tip } from './Tooltip'
 
 const ROW = 28
 const LANE = 16
@@ -55,7 +57,7 @@ function Pill({ label, path }: { label: Label; path: string }) {
   return (
     <span
       className={`pill ${label.isHead ? 'is-head' : ''} is-${ref.kind}`}
-      title={`${label.refs.map((r) => r.name).join(', ')}\nDouble-click to check out`}
+      {...tip(ref.name, { text: refHint(ref, label.isHead), slow: true })}
       onContextMenu={(event) => {
         event.stopPropagation()
         openMenu(event, refMenu(path, ref))
@@ -181,7 +183,7 @@ const CommitRow = memo(function CommitRow(props: CommitRowProps) {
       </div>
       {columns.author && <div className="cell-author ellipsis">{commit.author}</div>}
       {columns.date && (
-        <div className="cell-date ellipsis" title={fullDate(commit.authorDate)}>
+        <div className="cell-date ellipsis" {...tip(fullDate(commit.authorDate), { slow: true })}>
           {formatDate(commit.authorDate, relative)}
         </div>
       )}
@@ -211,13 +213,13 @@ function WipRow({ selected, dashed, graphWidth, refWidth }: { selected: boolean;
       <div className="cell-message">
         <span>{operation ? `${operation.kind[0]!.toUpperCase()}${operation.kind.slice(1)} in progress` : 'Uncommitted changes'}</span>
         {status.conflicts.length > 0 && (
-          <span className="stat is-conflict" title={plural(status.conflicts.length, 'conflict')}>
+          <span className="stat is-conflict" {...tip(`${plural(status.conflicts.length, 'file')} with conflicts`)}>
             <TriangleAlert size={12} /> {status.conflicts.length}
           </span>
         )}
-        {changed > 0 && <span className="stat is-changed" title={`${changed} changed`}><Pencil size={11} /> {changed}</span>}
-        {added > 0 && <span className="stat is-added" title={`${added} added`}><Plus size={12} /> {added}</span>}
-        {removed > 0 && <span className="stat is-removed" title={`${removed} deleted`}>− {removed}</span>}
+        {changed > 0 && <span className="stat is-changed" {...tip(plural(changed, 'changed file'))}><Pencil size={11} /> {changed}</span>}
+        {added > 0 && <span className="stat is-added" {...tip(plural(added, 'new file'))}><Plus size={12} /> {added}</span>}
+        {removed > 0 && <span className="stat is-removed" {...tip(plural(removed, 'deleted file'))}>− {removed}</span>}
       </div>
     </div>
   )

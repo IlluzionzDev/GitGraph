@@ -1,15 +1,16 @@
-import { ArrowRight, Copy, FolderTree, List, ShieldCheck } from 'lucide-react'
+import { ArrowRight, Copy, ShieldCheck } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { Commit, CommitDetails, DiffSource, FileChange } from '../../../shared/types'
 import { git } from '../lib/api'
 import { formatDate, fullDate, plural, shortSha } from '../lib/format'
-import { registerFileStepper, runCommand } from '../store/commands'
+import { commandKeys, registerFileStepper } from '../store/commands'
 import { fileMenu } from '../store/menus'
 import { goToCommit, setView } from '../store/repos'
 import { WIP, getRepo, useApp, useRepo, useRepoPath } from '../store/state'
 import { copy, openMenu, showError } from '../store/ui'
-import { Avatar, IconButton } from './bits'
-import { FileList, displayOrder } from './FileList'
+import { Avatar } from './bits'
+import { FileList, TreeToggle, displayOrder } from './FileList'
+import { tip } from './Tooltip'
 
 const CACHE_LIMIT = 200
 const cache = new Map<string, CommitDetails>()
@@ -60,7 +61,6 @@ function useStepper(files: FileChange[], openPath: string | null, open: (file: F
 }
 
 export function FileListHeader({ files }: { files: FileChange[] }) {
-  const tree = useApp((s) => s.settings.fileTree)
   const additions = files.reduce((sum, f) => sum + (f.additions ?? 0), 0)
   const deletions = files.reduce((sum, f) => sum + (f.deletions ?? 0), 0)
   return (
@@ -70,9 +70,7 @@ export function FileListHeader({ files }: { files: FileChange[] }) {
         {additions > 0 && <span className="is-added">+{additions.toLocaleString()}</span>}
         {deletions > 0 && <span className="is-removed">−{deletions.toLocaleString()}</span>}
       </span>
-      <IconButton label={tree ? 'Show as list' : 'Show as tree'} onClick={() => runCommand('view.fileTree')}>
-        {tree ? <List size={14} /> : <FolderTree size={14} />}
-      </IconButton>
+      <TreeToggle />
     </div>
   )
 }
@@ -83,8 +81,8 @@ function Person({ name, email, verb, date }: { name: string; email: string; verb
     <div className="person">
       <Avatar name={name} email={email} size={30} />
       <div className="person-text">
-        <span className="person-name ellipsis" title={email}>{name}</span>
-        <span className="muted" title={fullDate(date)}>{verb} {formatDate(date, relative)}</span>
+        <span className="person-name ellipsis" {...tip(name, { text: email })}>{name}</span>
+        <span className="muted" {...tip(fullDate(date))}>{verb} {formatDate(date, relative)}</span>
       </div>
     </div>
   )
@@ -120,11 +118,11 @@ function SingleCommit({ commit }: { commit: Commit }) {
     <>
       <div className="commit-info">
         <div className="commit-ids">
-          <button type="button" className="sha-button" title="Copy full SHA" onClick={() => void copy(commit.sha, shortSha(commit.sha))}>
+          <button type="button" className="sha-button" {...tip('Copy full SHA', { text: commit.sha })} onClick={() => void copy(commit.sha, shortSha(commit.sha))}>
             {shortSha(commit.sha)} <Copy size={11} />
           </button>
-          {commit.parents.map((parent) => (
-            <button key={parent} type="button" className="link" title="Go to parent" onClick={() => void goToCommit(path, parent)}>
+          {commit.parents.map((parent, i) => (
+            <button key={parent} type="button" className="link" {...tip(i === 0 ? 'Go to parent commit' : 'Go to merged commit', { text: i === 0 ? 'The commit this one was made on top of.' : 'The last commit of the branch that was merged in.', keys: i === 0 ? commandKeys('graph.parent') : undefined })} onClick={() => void goToCommit(path, parent)}>
               <ArrowRight size={11} /> {shortSha(parent)}
             </button>
           ))}

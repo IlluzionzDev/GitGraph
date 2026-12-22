@@ -7,14 +7,15 @@ import { run } from '../store/actions'
 import { setView } from '../store/repos'
 import { useApp, useRepo, useRepoPath } from '../store/state'
 import { Empty, IconButton, Kbd } from './bits'
+import { tip } from './Tooltip'
 
 const ACTIONS: { id: RebaseAction; key: string; label: string; hint: string }[] = [
-  { id: 'pick', key: 'p', label: 'Pick', hint: 'Keep the commit' },
-  { id: 'reword', key: 'r', label: 'Reword', hint: 'Keep it and change its message' },
-  { id: 'edit', key: 'e', label: 'Edit', hint: 'Stop after it so you can amend it' },
-  { id: 'squash', key: 's', label: 'Squash', hint: 'Join it to the older commit below and combine messages' },
-  { id: 'fixup', key: 'f', label: 'Fixup', hint: 'Join it to the older commit below and drop its message' },
-  { id: 'drop', key: 'd', label: 'Drop', hint: 'Remove the commit' }
+  { id: 'pick', key: 'p', label: 'Pick', hint: 'Keeps the commit.' },
+  { id: 'reword', key: 'r', label: 'Reword', hint: 'Keeps it and changes its message.' },
+  { id: 'edit', key: 'e', label: 'Edit', hint: 'Stops after it so you can amend it.' },
+  { id: 'squash', key: 's', label: 'Squash', hint: 'Joins it to the older commit below and combines messages.' },
+  { id: 'fixup', key: 'f', label: 'Fixup', hint: 'Joins it to the older commit below and drops its message.' },
+  { id: 'drop', key: 'd', label: 'Drop', hint: 'Removes the commit.' }
 ]
 
 interface Item extends RebaseCandidate {
@@ -113,7 +114,7 @@ export function RebaseView({ base, baseLabel }: { base: string; baseLabel: strin
   return (
     <div className="rebase">
       <div className="view-head">
-        <IconButton label="Cancel rebase" onClick={close}><ArrowLeft size={16} /></IconButton>
+        <IconButton label="Cancel rebase" hint="Nothing has changed yet." onClick={close}><ArrowLeft size={16} /></IconButton>
         <div className="view-title">
           <span>Interactive rebase</span>
           <span className="muted">{plural(items.length, 'commit')} from {branch} onto {baseLabel}</span>
@@ -121,7 +122,7 @@ export function RebaseView({ base, baseLabel }: { base: string; baseLabel: strin
         <span className="spacer" />
         {problem && <span className="is-conflict">{problem}</span>}
         <button type="button" className="button is-small" onClick={close}>Cancel</button>
-        <button type="button" className="button is-small is-primary" disabled={problem !== null} onClick={() => void start()}>Start rebase</button>
+        <button type="button" className="button is-small is-primary" disabled={problem !== null} {...tip('Start rebase', { text: problem ?? 'Rewrites these commits as you set them up here. You can undo it afterwards.' })} onClick={() => void start()}>Start rebase</button>
       </div>
       {merges > 0 && <p className="notice">{plural(merges, 'merge commit')} in this range will be flattened into a straight line.</p>}
       <div
@@ -165,8 +166,8 @@ export function RebaseView({ base, baseLabel }: { base: string; baseLabel: strin
               if (from !== index) move(from, index)
             }}
           >
-            <GripVertical size={14} className="grip" />
-            <select value={item.action} aria-label={`Action for ${item.subject}`} onChange={(e) => setAction(index, e.target.value as RebaseAction)}>
+            <span className="grip" {...tip('Drag to reorder', { slow: true })}><GripVertical size={14} /></span>
+            <select value={item.action} {...tip('', { text: ACTIONS.find((a) => a.id === item.action)?.hint, slow: true, beside: true })} aria-label={`Action for ${item.subject}`} onChange={(e) => setAction(index, e.target.value as RebaseAction)}>
               {ACTIONS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
             </select>
             <code>{shortSha(item.sha)}</code>
@@ -188,7 +189,7 @@ export function RebaseView({ base, baseLabel }: { base: string; baseLabel: strin
         <div className="rebase-base"><span className="ellipsis">{baseLabel}</span> stays as it is</div>
       </div>
       <footer className="rebase-help">
-        {ACTIONS.map((a) => <span key={a.id} title={a.hint}><Kbd keys={a.key} /> {a.label}</span>)}
+        {ACTIONS.map((a) => <span key={a.id} {...tip(a.label, { text: a.hint, keys: a.key })}><Kbd keys={a.key} /> {a.label}</span>)}
         <span><Kbd keys="alt+arrowup" /> <Kbd keys="alt+arrowdown" /> Move</span>
       </footer>
     </div>

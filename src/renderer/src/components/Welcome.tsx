@@ -45,7 +45,7 @@ export function Welcome() {
                     <span>{repo.name}</span>
                     <span className="muted ellipsis">{repo.path}</span>
                   </button>
-                  <IconButton label={`Remove ${repo.name} from recent`} onClick={() => updateSettings({ recent: recent.filter((r) => r.path !== repo.path) })}><X size={13} /></IconButton>
+                  <IconButton label={`Remove ${repo.name} from recent`} hint="Only takes it off this list. Your files stay where they are." onClick={() => updateSettings({ recent: recent.filter((r) => r.path !== repo.path) })}><X size={13} /></IconButton>
                 </li>
               ))}
             </ul>

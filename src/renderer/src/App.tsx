@@ -13,6 +13,7 @@ import { Sidebar } from './components/Sidebar'
 import { StagingPanel } from './components/StagingPanel'
 import { TabBar } from './components/TabBar'
 import { Toolbar } from './components/Toolbar'
+import { Tooltips, tip } from './components/Tooltip'
 import { Welcome } from './components/Welcome'
 import { app, git, onEvent } from './lib/api'
 import { plural } from './lib/format'
@@ -46,9 +47,9 @@ function OperationBar() {
         {conflicts > 0 ? `${plural(conflicts, 'file')} to resolve` : 'Ready to continue'}
       </span>
       <span className="spacer" />
-      <button type="button" className="button is-small" disabled={busy} onClick={() => void abortOperation(path)}>Abort</button>
-      {kind !== 'merge' && <button type="button" className="button is-small" disabled={busy} onClick={() => void skipOperation(path)}>Skip commit</button>}
-      <button type="button" className="button is-small is-primary" disabled={busy || conflicts > 0} onClick={() => void continueOperation(path)}>Continue</button>
+      <button type="button" className="button is-small" disabled={busy} {...tip(`Abort the ${kind}`, { text: 'Puts everything back to how it was before. Conflicts you have already resolved are lost.' })} onClick={() => void abortOperation(path)}>Abort</button>
+      {kind !== 'merge' && <button type="button" className="button is-small" disabled={busy} {...tip('Skip this commit', { text: 'Leaves it out and carries on with the next one.' })} onClick={() => void skipOperation(path)}>Skip commit</button>}
+      <button type="button" className="button is-small is-primary" disabled={busy || conflicts > 0} {...tip('Continue', { text: conflicts > 0 ? `Resolve ${plural(conflicts, 'file')} first. They are listed on the right.` : kind === 'merge' ? 'Finishes the merge with a commit.' : 'Carries on with the files as you resolved them.' })} onClick={() => void continueOperation(path)}>Continue</button>
     </div>
   )
 }
@@ -82,14 +83,14 @@ function StatusBar() {
   return (
     <footer className="statusbar">
       <span><GitBranch size={12} /> {head.branch ?? (head.detached ? 'Detached HEAD' : '')}</span>
-      {current && current.ahead > 0 && <span title="Commits to push"><ArrowUp size={12} /> {current.ahead}</span>}
-      {current && current.behind > 0 && <span title="Commits to pull"><ArrowDown size={12} /> {current.behind}</span>}
-      <span className="muted">{count.toLocaleString()}{hasMore ? '+' : ''} commits</span>
+      {current && current.ahead > 0 && <span {...tip(`${plural(current.ahead, 'commit')} to push`, { text: `On ${current.name}, but not on ${current.upstream} yet.` })}><ArrowUp size={12} /> {current.ahead}</span>}
+      {current && current.behind > 0 && <span {...tip(`${plural(current.behind, 'commit')} to pull`, { text: `On ${current.upstream}, but not on ${current.name} yet.` })}><ArrowDown size={12} /> {current.behind}</span>}
+      <span className="muted" {...tip('Commits in the graph', { text: hasMore ? 'More load as you scroll down.' : 'This is the whole history of the branches shown.' })}>{count.toLocaleString()}{hasMore ? '+' : ''} commits</span>
       <span className="spacer" />
       {busy ? (
         <span className="busy" role="status"><Loader size={12} className="spin" /> {busy} <span className="muted ellipsis">{progress}</span></span>
       ) : (
-        <button type="button" className="status-command" title="Open the activity log" onClick={() => runCommand('view.activity')}>
+        <button type="button" className="status-command" {...tip('Activity log', { text: 'Every git command GitGraph runs to change this repository, with its output.' })} onClick={() => runCommand('view.activity')}>
           <ScrollText size={12} /> <span className="ellipsis">{lastCommand ?? 'Activity'}</span>
         </button>
       )}
@@ -253,6 +254,7 @@ export function App() {
 
   return (
     <div className="app">
+      <Tooltips />
       <TabBar />
       {ready && !active && <Welcome />}
       {active && (

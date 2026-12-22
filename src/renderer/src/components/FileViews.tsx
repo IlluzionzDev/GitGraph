@@ -10,6 +10,7 @@ import { useApp, useRepoPath } from '../store/state'
 import { Avatar, Empty, IconButton } from './bits'
 import { DiffView, useDark } from './DiffView'
 import { StatusIcon } from './FileList'
+import { tip } from './Tooltip'
 
 function useLoaded<T>(load: () => Promise<T>, key: string): { value: T | null; error: string | null } {
   const [state, setState] = useState<{ value: T | null; error: string | null }>({ value: null, error: null })
@@ -76,7 +77,7 @@ export function BlameView({ file, rev }: { file: string; rev: string | null }) {
           type="button"
           className="blame-info"
           disabled={uncommitted}
-          title={uncommitted ? 'Not committed yet' : `${line.summary}\n${line.author}, ${fullDate(line.date)}`}
+          {...(uncommitted ? tip('Not committed yet', { slow: true }) : tip(line.summary, { text: `${line.author}, ${fullDate(line.date)}\nClick to show this commit in the graph.`, slow: true }))}
           onClick={() => void goToCommit(path, line.sha)}
         >
           {starts && (uncommitted ? <span>Not committed yet</span> : (
@@ -156,7 +157,7 @@ export function HistoryView({ file, rev }: { file: string; rev: string | null })
                     <span className="ellipsis">{commit.subject}</span>
                     <span className="muted ellipsis">{shortSha(commit.sha)} · {commit.author} · {formatDate(commit.authorDate, relative)}</span>
                   </span>
-                  <StatusIcon status={status} />
+                  <StatusIcon status={status} explain />
                 </div>
               )
             })}

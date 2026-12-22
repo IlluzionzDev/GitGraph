@@ -119,6 +119,8 @@ export type MenuItem =
       keys?: string
       danger?: boolean
       disabled?: boolean
+      /** Explains the item in a tooltip. */
+      hint?: string | undefined
       submenu?: MenuItem[]
     }
 

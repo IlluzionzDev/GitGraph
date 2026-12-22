@@ -144,7 +144,7 @@ export function BottomPanel() {
       <section className="bottom" style={{ height }}>
         <div className="bottom-head">
           <div role="tablist" aria-label="Bottom panel">{tab('terminal', 'Terminal')}{tab('activity', 'Activity')}</div>
-          <IconButton label="Close panel" onClick={() => setApp({ bottom: null })}><X size={14} /></IconButton>
+          <IconButton label="Close panel" hint={bottom === 'terminal' ? 'Whatever is running in the terminal keeps going.' : undefined} onClick={() => setApp({ bottom: null })}><X size={14} /></IconButton>
         </div>
         {bottom === 'terminal' ? <TerminalPane /> : <ActivityLog />}
       </section>

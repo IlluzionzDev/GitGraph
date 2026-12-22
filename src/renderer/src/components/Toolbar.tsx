@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { shortSha } from '../lib/format'
-import { formatKey } from '../lib/keys'
+import { fetchHint, pullHint, pushHint, trackingHint } from '../lib/hints'
 import { checkoutRef } from '../store/actions'
 import { commandKeys, runCommand } from '../store/commands'
 import { pullMenu } from '../store/menus'
@@ -24,24 +24,27 @@ import { search, stepSearch } from '../store/repos'
 import { isDirty, useApp, useRepo, useRepoPath, type MenuItem } from '../store/state'
 import { openMenuBelow } from '../store/ui'
 import { IconButton } from './bits'
+import { tip } from './Tooltip'
 
 interface ToolProps {
   command: string
   label: string
-  title: string
+  /** The tooltip's heading, when the label is too short to be one. */
+  title?: string
+  /** What the button does right now, or why it is disabled. */
+  hint: string
   icon: ReactNode
   disabled?: boolean
   badge?: number
 }
 
-function Tool({ command, label, title, icon, disabled, badge }: ToolProps) {
-  const keys = commandKeys(command)
+function Tool({ command, label, title = label, hint, icon, disabled, badge }: ToolProps) {
   return (
     <button
       type="button"
       className="tool"
       disabled={disabled}
-      title={keys ? `${title} (${formatKey(keys)})` : title}
+      {...tip(title, { text: hint, keys: commandKeys(command) })}
       onClick={() => runCommand(command)}
     >
       <span className="tool-icon">
@@ -53,6 +56,12 @@ function Tool({ command, label, title, icon, disabled, badge }: ToolProps) {
   )
 }
 
+const SEARCH_HINT = `Searches commit messages, or type:
+author:mia
+file:app.ts
+change:text that was added or removed
+or the start of a SHA`
+
 function SearchBox() {
   const path = useRepoPath()
   const { query, results, running, position } = useRepo((r) => r.search)
@@ -63,7 +72,7 @@ function SearchBox() {
         data-search
         value={query}
         placeholder="Find commits"
-        title="Search messages, or use author: file: change: or a SHA"
+        {...tip('Find commits', { text: SEARCH_HINT, keys: commandKeys('graph.search') })}
         aria-label="Find commits"
         spellCheck={false}
         onChange={(e) => search(path, e.target.value)}
@@ -80,10 +89,10 @@ function SearchBox() {
           <span className="search-count" aria-live="polite">
             {running ? '…' : results?.length ? `${position + 1}/${results.length}` : 'None'}
           </span>
-          <IconButton label="Previous result" disabled={!results?.length} onClick={() => stepSearch(path, -1)}>
+          <IconButton label="Previous result" command="search.previous" disabled={!results?.length} onClick={() => stepSearch(path, -1)}>
             <ChevronUp size={14} />
           </IconButton>
-          <IconButton label="Next result" disabled={!results?.length} onClick={() => stepSearch(path, 1)}>
+          <IconButton label="Next result" command="search.next" disabled={!results?.length} onClick={() => stepSearch(path, 1)}>
             <ChevronDown size={14} />
           </IconButton>
           <IconButton label="Clear search" onClick={() => search(path, '')}>
@@ -100,6 +109,7 @@ export function Toolbar() {
   const meta = useRepo((r) => r.meta)
   const dirty = useRepo(isDirty)
   const terminal = useApp((s) => s.bottom === 'terminal')
+  const { autoFetchMinutes, pullMode } = useApp((s) => s.settings)
   const { head, refs, stashes, undo, redo } = meta
   const current = refs.find((r) => r.kind === 'local' && r.name === head.branch)
 
@@ -115,7 +125,7 @@ export function Toolbar() {
       <button
         type="button"
         className="branch-button"
-        title="Switch branch"
+        {...tip('Switch branch', { text: `Lists your most recent local branches.${current ? `\n${trackingHint(current)}` : ''}` })}
         onClick={(e) => openMenuBelow(e.currentTarget, branchItems())}
       >
         {head.detached ? <GitCommitHorizontal size={16} /> : <GitBranch size={16} />}
@@ -132,27 +142,27 @@ export function Toolbar() {
         <ChevronDown size={14} />
       </button>
       <div className="tools">
-        <Tool command="repo.undo" label="Undo" title={undo ? `Undo: ${undo}` : 'Nothing to undo'} disabled={!undo} icon={<Undo2 size={17} />} />
-        <Tool command="repo.redo" label="Redo" title={redo ? `Redo: ${redo}` : 'Nothing to redo'} disabled={!redo} icon={<Redo2 size={17} />} />
+        <Tool command="repo.undo" label="Undo" hint={undo ? `Takes back your last action: ${undo}` : 'Nothing to undo yet. Commits, merges, resets, branch changes and discards made here can be taken back.'} disabled={!undo} icon={<Undo2 size={17} />} />
+        <Tool command="repo.redo" label="Redo" hint={redo ? `Does this again: ${redo}` : 'Nothing to redo. You can use this after an undo.'} disabled={!redo} icon={<Redo2 size={17} />} />
         <span className="tool-gap" />
-        <Tool command="repo.fetch" label="Fetch" title="Fetch all remotes" icon={<RefreshCw size={16} />} />
+        <Tool command="repo.fetch" label="Fetch" hint={fetchHint(meta, autoFetchMinutes)} icon={<RefreshCw size={16} />} />
         <span className="tool-pair">
-          <Tool command="repo.pull" label="Pull" title="Pull" badge={current?.behind} icon={<ArrowDownToLine size={17} />} />
-          <IconButton label="Pull options" className="tool-caret" onClick={(e) => openMenuBelow(e.currentTarget, pullMenu(path))}>
+          <Tool command="repo.pull" label="Pull" hint={pullHint(meta, pullMode)} badge={current?.behind} icon={<ArrowDownToLine size={17} />} />
+          <IconButton label="Pull options" hint="Only fetch, or choose how to combine your commits with the remote ones." className="tool-caret" onClick={(e) => openMenuBelow(e.currentTarget, pullMenu(path))}>
             <ChevronDown size={12} />
           </IconButton>
         </span>
-        <Tool command="repo.push" label="Push" title="Push" badge={current?.ahead} icon={<ArrowUpFromLine size={17} />} />
+        <Tool command="repo.push" label="Push" hint={pushHint(meta)} badge={current?.ahead} icon={<ArrowUpFromLine size={17} />} />
         <span className="tool-gap" />
-        <Tool command="branch.create" label="Branch" title="Create a branch" icon={<GitBranch size={17} />} />
-        <Tool command="stash.push" label="Stash" title="Stash changes" disabled={!dirty} icon={<Archive size={16} />} />
-        <Tool command="stash.pop" label="Pop" title="Pop latest stash" disabled={stashes.length === 0} icon={<ArchiveRestore size={16} />} />
+        <Tool command="branch.create" label="Branch" title="Create a branch" hint={`Starts from ${head.branch ?? 'the current commit'}. Uncommitted changes stay in your files.`} icon={<GitBranch size={17} />} />
+        <Tool command="stash.push" label="Stash" title="Stash changes" hint={dirty ? 'Puts your uncommitted changes aside, so your files match the last commit. Pop brings them back.' : 'There are no uncommitted changes to put aside.'} disabled={!dirty} icon={<Archive size={16} />} />
+        <Tool command="stash.pop" label="Pop" title="Pop latest stash" hint={stashes[0] ? `Brings back “${stashes[0].message}” and removes it from the stashes.` : 'There are no stashes. Stash puts your uncommitted changes aside for later.'} disabled={stashes.length === 0} icon={<ArchiveRestore size={16} />} />
         <span className="tool-gap" />
         <button
           type="button"
           className={`tool ${terminal ? 'is-active' : ''}`}
           aria-pressed={terminal}
-          title={`Terminal (${formatKey('ctrl+`')})`}
+          {...tip(terminal ? 'Hide the terminal' : 'Terminal', { text: terminal ? 'Whatever is running in it keeps going.' : 'Opens your shell in this repository, below the graph.', keys: commandKeys('view.terminal') })}
           onClick={() => runCommand('view.terminal')}
         >
           <span className="tool-icon"><Terminal size={17} /></span>

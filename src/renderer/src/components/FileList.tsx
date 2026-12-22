@@ -1,9 +1,12 @@
-import { ChevronRight, Folder } from 'lucide-react'
+import { ChevronRight, Folder, FolderTree, List } from 'lucide-react'
 import { useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import type { FileChange } from '../../../shared/types'
 import { splitPath } from '../lib/format'
 import { useRowWindow } from '../lib/useRowWindow'
+import { runCommand } from '../store/commands'
 import { useApp } from '../store/state'
+import { IconButton } from './bits'
+import { tip } from './Tooltip'
 
 const ROW = 26
 
@@ -63,9 +66,10 @@ const STATUS_LABEL: Record<string, string> = {
   '?': 'Untracked'
 }
 
-export function StatusIcon({ status }: { status: string }) {
+/** Set `explain` where no tooltip around it already says what the letter means. */
+export function StatusIcon({ status, explain }: { status: string; explain?: boolean }) {
   return (
-    <span className={`status status-${status === '?' ? 'new' : status}`} title={STATUS_LABEL[status]}>
+    <span className={`status status-${status === '?' ? 'new' : status}`} {...(explain && tip(STATUS_LABEL[status] ?? 'Changed'))}>
       {status === '?' ? '+' : status}
     </span>
   )
@@ -80,9 +84,30 @@ interface FileListProps<T extends FileChange> {
   /** Buttons shown while a row is hovered or focused. */
   actions?: (files: T[]) => ReactNode
   onActivate?: (files: T[]) => void
+  /** Says what a double-click does. */
+  activateHint?: string
 }
 
-export function FileList<T extends FileChange>({ label, files, openPath, onOpen, onMenu, actions, onActivate }: FileListProps<T>) {
+function describeFile({ status, oldPath }: FileChange, activateHint: string | undefined): string {
+  const what = `${STATUS_LABEL[status] ?? 'Changed'}${oldPath ? ` from ${oldPath}` : ''}.`
+  return activateHint ? `${what} ${activateHint}` : what
+}
+
+/** Switches every file list between a flat list and folders. */
+export function TreeToggle() {
+  const tree = useApp((s) => s.settings.fileTree)
+  return (
+    <IconButton
+      label={tree ? 'Show as list' : 'Show as tree'}
+      hint={tree ? 'Shows every file with its full path, in one list.' : 'Groups the files by folder.'}
+      onClick={() => runCommand('view.fileTree')}
+    >
+      {tree ? <List size={14} /> : <FolderTree size={14} />}
+    </IconButton>
+  )
+}
+
+export function FileList<T extends FileChange>({ label, files, openPath, onOpen, onMenu, actions, onActivate, activateHint }: FileListProps<T>) {
   const tree = useApp((s) => s.settings.fileTree)
   const [closed, setClosed] = useState<ReadonlySet<string>>(NONE)
   const [picked, setPicked] = useState<ReadonlySet<string>>(NONE)
@@ -151,7 +176,7 @@ export function FileList<T extends FileChange>({ label, files, openPath, onOpen,
               className={`file-row ${isPicked ? 'is-selected' : ''}`}
               role="listitem"
               style={style}
-              title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
+              {...tip(file.path, { text: describeFile(file, activateHint), slow: true, beside: true })}
               onContextMenu={(event) => onMenu(event, targets(file))}
             >
               <button

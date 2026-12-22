@@ -17,12 +17,14 @@ import { useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import type { RefInfo } from '../../../shared/types'
 import { shortSha, splitPath } from '../lib/format'
 import { useRowWindow } from '../lib/useRowWindow'
+import { refHint } from '../lib/hints'
 import * as actions from '../store/actions'
 import { combineItems, refMenu, remoteMenu, stashMenu, worktreeMenu } from '../store/menus'
 import { goToCommit, openRepo, setSolo, toggleHidden } from '../store/repos'
 import { getRepo, useRepo, useRepoPath } from '../store/state'
 import { openMenu } from '../store/ui'
 import { IconButton } from './bits'
+import { tip } from './Tooltip'
 
 const ROW = 26
 
@@ -30,14 +32,17 @@ interface Row {
   key: string
   depth: number
   label: string
+  /** Full name, when the label is only the last part of it. */
   title?: string
+  /** Explains the row in its tooltip. */
+  hint?: string
   icon?: ReactNode
   extra?: ReactNode
   /** Set for headings and folders that open and close. */
   toggle?: boolean
   section?: boolean
   count?: number
-  add?: { label: string; run: () => void }
+  add?: { label: string; hint: string; run: () => void }
   ref?: RefInfo
   current?: boolean
   dim?: boolean
@@ -137,14 +142,15 @@ export function Sidebar() {
       depth,
       label,
       title: ref.name,
+      hint: refHint(ref, ref.kind === 'local' && ref.name === meta.head.branch),
       icon,
       ref,
       dim: isHidden(ref),
       current: ref.kind === 'local' && ref.name === meta.head.branch,
       extra: (ref.ahead > 0 || ref.behind > 0) && (
         <span className="track">
-          {ref.ahead > 0 && <span title={`${ref.ahead} to push`}>{ref.ahead}↑</span>}
-          {ref.behind > 0 && <span title={`${ref.behind} to pull`}>{ref.behind}↓</span>}
+          {ref.ahead > 0 && <span>{ref.ahead}↑</span>}
+          {ref.behind > 0 && <span>{ref.behind}↓</span>}
         </span>
       ),
       onClick: () => void goToCommit(path, ref.sha),
@@ -173,12 +179,12 @@ export function Sidebar() {
     }
 
     const locals = meta.refs.filter((r) => r.kind === 'local' && matches(r.name))
-    if (section('local', 'Local', <Laptop size={14} />, locals.length, { label: 'Create branch', run: () => void actions.createBranch(path) })) {
+    if (section('local', 'Local', <Laptop size={14} />, locals.length, { label: 'Create branch', hint: 'Starts from the commit you are on.', run: () => void actions.createBranch(path) })) {
       addTree(buildTree(locals.map((ref) => ({ name: ref.name, ref }))), 'local', 1, <GitBranch size={13} />)
     }
 
     const remoteRefs = meta.refs.filter((r) => r.kind === 'remote' && matches(r.name))
-    if (section('remote', 'Remote', <Cloud size={14} />, meta.remotes.length, { label: 'Add remote', run: () => void actions.addRemote(path) })) {
+    if (section('remote', 'Remote', <Cloud size={14} />, meta.remotes.length, { label: 'Add remote', hint: 'Connects another copy of this repository, such as one on GitHub.', run: () => void actions.addRemote(path) })) {
       for (const remote of meta.remotes) {
         const refs = remoteRefs.filter((r) => r.remote === remote.name)
         if (needle && refs.length === 0) continue
@@ -187,7 +193,7 @@ export function Sidebar() {
           key,
           depth: 1,
           label: remote.name,
-          title: remote.fetchUrl,
+          hint: remote.fetchUrl,
           icon: <Cloud size={13} />,
           toggle: true,
           onMenu: (event) => openMenu(event, remoteMenu(path, remote))
@@ -205,6 +211,7 @@ export function Sidebar() {
           key: stash.sha,
           depth: 1,
           label: stash.message,
+          hint: 'Click to see what is in it. Double-click to apply it and keep the stash.',
           icon: <Archive size={13} />,
           onClick: () => void goToCommit(path, stash.sha),
           onDoubleClick: () => void actions.stashApply(path, stash),
@@ -214,19 +221,19 @@ export function Sidebar() {
     }
 
     const tags = meta.refs.filter((r) => r.kind === 'tag' && matches(r.name))
-    if (section('tags', 'Tags', <Tag size={14} />, tags.length, { label: 'Create tag', run: () => void actions.createTag(path, 'HEAD') })) {
+    if (section('tags', 'Tags', <Tag size={14} />, tags.length, { label: 'Create tag', hint: 'Gives the commit you are on a lasting name, such as a version number.', run: () => void actions.createTag(path, 'HEAD') })) {
       const ordered = tags.toSorted((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }))
       for (const ref of ordered) result.push(refRow(ref, ref.name, 1, <Tag size={13} />))
     }
 
     const trees = meta.worktrees.filter((w) => matches(w.path))
-    if (meta.worktrees.length > 1 && section('worktrees', 'Worktrees', <FolderGit2 size={14} />, trees.length, { label: 'Add worktree', run: () => void actions.addWorktree(path) })) {
+    if (meta.worktrees.length > 1 && section('worktrees', 'Worktrees', <FolderGit2 size={14} />, trees.length, { label: 'Add worktree', hint: 'Checks out another branch in its own folder, so you can work on both at once.', run: () => void actions.addWorktree(path) })) {
       for (const tree of trees) {
         result.push({
           key: `tree:${tree.path}`,
           depth: 1,
           label: splitPath(tree.path).name,
-          title: tree.path,
+          hint: `${tree.path}\n${tree.isCurrent ? 'This is the worktree you are in.' : 'Double-click to open it in a tab.'}`,
           icon: <FolderGit2 size={13} />,
           current: tree.isCurrent,
           extra: <span className="muted ellipsis">{tree.branch ?? shortSha(tree.sha)}</span>,
@@ -243,6 +250,7 @@ export function Sidebar() {
           key: `module:${module.path}`,
           depth: 1,
           label: module.path,
+          hint: module.state === 'uninitialized' ? 'Not downloaded yet. Right-click to initialise it.' : 'Double-click to open it in a tab.',
           icon: <Boxes size={13} />,
           extra: module.state !== 'ok' && <span className="muted">{module.state}</span>,
           onDoubleClick: () => void openRepo(`${path}/${module.path}`),
@@ -302,7 +310,7 @@ function SidebarRow({ row, top, open, path, onToggle }: SidebarRowProps) {
     <div
       className={`side-row ${row.section ? 'is-section' : ''} ${row.current ? 'is-current' : ''} ${row.dim ? 'is-dim' : ''}`}
       style={{ top, height: ROW, paddingLeft: 8 + row.depth * 14 }}
-      title={row.title}
+      {...(row.hint && tip(row.title ?? row.label, { text: row.hint, slow: true, beside: true }))}
       onContextMenu={row.onMenu}
       {...(row.ref && refDragProps(path, row.ref))}
     >
@@ -321,13 +329,14 @@ function SidebarRow({ row, top, open, path, onToggle }: SidebarRowProps) {
       {row.extra}
       {row.count !== undefined && <span className="count">{row.count}</span>}
       {row.add && (
-        <IconButton label={row.add.label} className="side-action" onClick={row.add.run}>
+        <IconButton label={row.add.label} hint={row.add.hint} className="side-action" onClick={row.add.run}>
           <Plus size={13} />
         </IconButton>
       )}
       {row.ref && (
         <IconButton
           label={row.dim ? 'Show in graph' : 'Hide from graph'}
+          hint={row.dim ? undefined : 'Only changes what you see. Nothing is deleted.'}
           className={`side-action ${row.dim ? 'is-shown' : ''}`}
           onClick={() => (getRepo(path)?.solo.length ? setSolo(path, []) : toggleHidden(path, [row.ref!.full]))}
         >

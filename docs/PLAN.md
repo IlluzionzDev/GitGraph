@@ -16,6 +16,8 @@ It runs entirely on the user's machine: no accounts, no telemetry, no hosted ser
    files, `--force-with-lease --force-if-includes` instead of `--force`, and a confirmation before
    anything destructive.
 5. **Keyboard first.** Every action is in the command palette and the common ones have shortcuts.
+6. **Explained in place.** Tooltips appear almost at once. They say what a button will do in the
+   current state of the repository, or why it is disabled, and show its shortcut.
 
 ## 2. Scope
 

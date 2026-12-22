@@ -569,6 +569,27 @@ kbd {
 .toast-text .text-button { padding-left: 0; }
 .toast.is-warning pre { font: inherit; }
 .toast-text pre { margin-top: 5px; max-height: 190px; overflow: auto; white-space: pre-wrap; font-size: 11.5px; color: var(--muted); }
+
+.tooltip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: 300px;
+  padding: 8px 11px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
+  animation: appear 0.09s ease-out;
+}
+.tooltip-title { display: flex; align-items: center; justify-content: space-between; gap: 14px; color: var(--strong); font-weight: 600; overflow-wrap: anywhere; }
+.tooltip-text { white-space: pre-line; overflow-wrap: anywhere; }
+.tooltip-title + .tooltip-text { margin-top: 3px; color: var(--muted); }
+@keyframes appear { from { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
 /* ---- Welcome ---- */
