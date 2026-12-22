@@ -13,6 +13,7 @@
   "private": true,
   "type": "module",
   "main": "./out/main/index.js",
+  "packageManager": "pnpm@10.28.2",
   "engines": {
     "node": ">=22"
   },
@@ -26,14 +27,14 @@
     "lint": "oxlint",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "npm run build && playwright test",
-    "check": "npm run typecheck && npm run lint && npm run test",
+    "test:e2e": "pnpm run build && playwright test",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run test",
     "postinstall": "node scripts/postinstall.mjs",
-    "package": "npm run build && electron-builder",
-    "package:dir": "npm run build && electron-builder --dir",
-    "package:mac": "npm run build && electron-builder --mac",
-    "package:win": "npm run build && electron-builder --win",
-    "package:linux": "npm run build && electron-builder --linux"
+    "package": "pnpm run build && electron-builder",
+    "package:dir": "pnpm run build && electron-builder --dir",
+    "package:mac": "pnpm run build && electron-builder --mac",
+    "package:win": "pnpm run build && electron-builder --win",
+    "package:linux": "pnpm run build && electron-builder --linux"
   },
   "dependencies": {
     "node-pty": "1.1.0"
@@ -60,8 +61,5 @@
     "vite": "8.4.5",
     "vitest": "5.1.2",
     "zustand": "5.1.1"
-  },
-  "allowScripts": {
-    "node-pty@1.1.0": true
   }
 }

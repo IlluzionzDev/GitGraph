@@ -24,14 +24,15 @@ first time.
 
 ## Run from source
 
-You need [Node.js](https://nodejs.org) 22 or later and `git` on your `PATH`.
+You need [Node.js](https://nodejs.org) 22 or later, [pnpm](https://pnpm.io/installation) and `git` on
+your `PATH`.
 
 ```sh
-npm install
-npm run dev
+pnpm install
+pnpm run dev
 ```
 
-On Linux, `npm install` compiles the terminal module, so you also need Python 3, `make` and a C++
+On Linux, `pnpm install` compiles the terminal module, so you also need Python 3, `make` and a C++
 compiler.
 
 ## What it does
@@ -73,11 +74,11 @@ command by name.
 
 | Command | What it does |
 | --- | --- |
-| `npm run dev` | Run with live reload |
-| `npm run check` | Typecheck, lint, and unit and integration tests |
-| `npm run test:e2e` | Build, then drive the real app with Playwright |
-| `npm run package:dir` | Build an unpacked app into `release/` |
-| `npm run package:mac` | Build an installer into `release/`. Also `:win` and `:linux` |
+| `pnpm run dev` | Run with live reload |
+| `pnpm run check` | Typecheck, lint, and unit and integration tests |
+| `pnpm run test:e2e` | Build, then drive the real app with Playwright |
+| `pnpm run package:dir` | Build an unpacked app into `release/` |
+| `pnpm run package:mac` | Build an installer into `release/`. Also `:win` and `:linux` |
 
 The code is in four parts:
 
@@ -91,7 +92,7 @@ The code is in four parts:
 ### Release
 
 ```sh
-npm version patch
+pnpm version patch
 git push --follow-tags
 ```
 

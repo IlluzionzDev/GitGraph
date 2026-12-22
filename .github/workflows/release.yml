@@ -3,7 +3,7 @@ name: Release
 # Tests and packages GitGraph on every platform, then prepares a draft release with the installers.
 # Nobody else can see the draft until you publish it.
 #
-# To release: run `npm version patch` (or minor, or major), then `git push --follow-tags`.
+# To release: run `pnpm version patch` (or minor, or major), then `git push --follow-tags`.
 # To prepare a release for the current version without a tag, run this from the Actions tab.
 # Publishing the draft then creates the tag.
 on:
@@ -91,23 +91,25 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+      # Installs the version named by packageManager in package.json.
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: npm
+          cache: pnpm
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
       - name: Typecheck, lint and test
-        run: npm run check
+        run: pnpm run check
       - name: Package
-        run: npm run package -- ${{ matrix.args }} --publish never
+        run: pnpm run package ${{ matrix.args }} --publish never
       - name: Test the packaged app
         env:
           APP: ${{ matrix.app }}
         run: |
           export GITGRAPH_APP="$PWD/$APP"
           if [ "$RUNNER_OS" = Windows ]; then GITGRAPH_APP=$(cygpath -w "$GITGRAPH_APP"); fi
-          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npx playwright test; else npx playwright test; fi
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a pnpm exec playwright test; else pnpm exec playwright test; fi
       - name: Keep the test output
         if: failure()
         uses: actions/upload-artifact@v7

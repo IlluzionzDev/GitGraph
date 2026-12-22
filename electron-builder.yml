@@ -16,7 +16,7 @@ files:
 # Native modules and their helper programs have to be real files on disk.
 asarUnpack:
   - node_modules/node-pty/**
-# Uses the prebuilt node-pty for macOS and Windows. On Linux, `npm install` compiles it.
+# Uses the prebuilt node-pty for macOS and Windows. On Linux, `pnpm install` compiles it.
 npmRebuild: false
 electronLanguages: [en]
 artifactName: ${productName}-${version}-${os}-${arch}.${ext}

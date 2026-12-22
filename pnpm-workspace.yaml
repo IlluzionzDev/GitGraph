@@ -1,0 +1,6 @@
+# The only dependency allowed to run a script when it is installed. It compiles itself on Linux.
+onlyBuiltDependencies:
+  - node-pty
+# Only used for an installer format that this project does not build.
+ignoredBuiltDependencies:
+  - electron-winstaller
