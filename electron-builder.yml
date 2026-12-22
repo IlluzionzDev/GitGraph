@@ -1,0 +1,41 @@
+appId: app.gitgraph.desktop
+productName: GitGraph
+copyright: GitGraph
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+  # node-pty ships binaries for every platform, its sources and debug symbols. Keep what runs.
+  - '!node_modules/node-pty/{src,deps,third_party,scripts,typings}/**'
+  - '!node_modules/node-pty/**/*.{pdb,test.js,map,gyp}'
+# Native modules and their helper programs have to be real files on disk.
+asarUnpack:
+  - node_modules/node-pty/**
+# Uses the prebuilt node-pty for macOS and Windows. On Linux, `npm install` compiles it.
+npmRebuild: false
+electronLanguages: [en]
+publish: null
+mac:
+  # Ad-hoc signing: enough to run on this Mac, and never picks a certificate from the keychain.
+  # To give the app to others, set your own Developer ID here and turn the hardened runtime on.
+  identity: '-'
+  hardenedRuntime: false
+  category: public.app-category.developer-tools
+  target:
+    - { target: dmg, arch: [arm64, x64] }
+    - { target: zip, arch: [arm64, x64] }
+  files: ['!node_modules/node-pty/prebuilds/win32-*/**']
+win:
+  target:
+    - { target: nsis, arch: [x64, arm64] }
+    - { target: zip, arch: [x64, arm64] }
+  files: ['!node_modules/node-pty/prebuilds/darwin-*/**']
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+linux:
+  category: Development
+  target: [AppImage, tar.gz]
+  files: ['!node_modules/node-pty/prebuilds/**']

@@ -1,0 +1,80 @@
+# GitGraph
+
+A desktop Git client built around a visual commit graph, for macOS, Windows and Linux.
+
+It runs entirely on your machine. There are no accounts, no telemetry and no hosted services. The
+only network traffic is what `git` does when you fetch, pull, push or clone, and background fetching
+is off unless you turn it on in Settings.
+
+## Run it
+
+You need [Node.js](https://nodejs.org) 22 or later and `git` on your `PATH`.
+
+```sh
+npm install
+npm run dev
+```
+
+On Linux, `npm install` compiles the terminal module, so you also need Python 3, `make` and a C++
+compiler.
+
+## What it does
+
+- **Graph:** branches, tags, stashes and uncommitted changes in one view. Hide or solo branches, and
+  drag one branch onto another to merge or rebase.
+- **Changes:** stage, unstage or discard files, hunks or single lines.
+- **Diffs:** unified or split, with syntax highlighting, image comparison, blame and file history.
+- **History:** interactive rebase, cherry-pick, revert, reset, amend, patches and reflog.
+- **Conflicts:** pick lines from either side and edit the result before saving.
+- **Safety:** undo and redo for git actions. Discarded changes can be brought back, and untracked
+  files go to the trash.
+- **Everything else:** remotes, tags, worktrees, submodules, a built-in terminal, and a log of every
+  git command the app runs.
+
+## Shortcuts
+
+`⌘` is `Ctrl` on Windows and Linux. Press `?` in the app for the full list, or `⌘P` to run any
+command by name.
+
+| Key | Action |
+| --- | --- |
+| `⌘P` | Command palette |
+| `⌘F` or `/` | Find commits. Also takes `author:`, `file:` and `change:` |
+| `↑` `↓` or `K` `J` | Move through commits, or through files in a diff |
+| `Enter` / `Esc` | Open the first changed file / go back to the graph |
+| `S` | Stage or unstage the open file or the selected lines |
+| `N` / `⇧N` | Next / previous change in a file |
+| `C`, then `⌘↩` | Write a message, then commit |
+| `⌘⇧↩` | Stage everything and commit |
+| `⌘B` | Create a branch |
+| `⌘L` / `⌘⇧L` / `⌘⇧P` | Fetch / pull / push |
+| `⌘Z` / `⌘⇧Z` | Undo / redo the last git action |
+| `⌘⇧H` | Stash changes |
+| `H` / `W` | Go to the current commit / uncommitted changes |
+| `` ⌃` `` | Terminal |
+
+## Develop
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Run with live reload |
+| `npm run check` | Typecheck, lint, and unit and integration tests |
+| `npm run test:e2e` | Build, then drive the real app with Playwright |
+| `npm run package:dir` | Build an unpacked app into `release/` |
+| `npm run package:mac` | Build installers. Also `:win` and `:linux` |
+
+The code is in four parts:
+
+- `src/main` runs git, watches files, and owns terminals and settings.
+- `src/preload` exposes a fixed list of calls to the interface.
+- `src/renderer` is the React interface. It has no access to files or the network.
+- `src/shared` holds the graph layout, diff and conflict logic, and the types both sides use.
+
+[docs/PLAN.md](docs/PLAN.md) covers the design and the reasons behind it.
+
+### Before you share a build
+
+- Builds are not signed with a certificate, so macOS and Windows will warn people who download them.
+  On macOS, set `mac.identity` in `electron-builder.yml` to your own Developer ID and turn on
+  `hardenedRuntime`.
+- Build the Linux version on Linux, because the terminal module is compiled there.
