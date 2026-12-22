@@ -4,15 +4,16 @@ copyright: Copyright (c) 2026 IlluzionzDev
 directories:
   output: release
   buildResources: build
+# Every list of files has to include something, also the ones for a single platform below. A list that
+# only excludes makes electron-builder add the whole project folder. LICENSE is there for that reason.
 files:
   - out/**
   - package.json
-  - LICENSE
-  # Vite lists the other bundled libraries, but leaves out the web worker that uses this one.
-  - { from: node_modules/shiki, to: licenses/shiki, filter: LICENSE }
   # node-pty ships binaries for every platform, its sources and debug symbols. Keep what runs.
   - '!node_modules/node-pty/{src,deps,third_party,scripts,typings}/**'
   - '!node_modules/node-pty/**/*.{pdb,test.js,map,gyp}'
+  # Vite lists the other bundled libraries, but leaves out the web worker that uses this one.
+  - { from: node_modules/shiki, to: licenses/shiki, filter: LICENSE }
 # Native modules and their helper programs have to be real files on disk.
 asarUnpack:
   - node_modules/node-pty/**
@@ -30,10 +31,10 @@ mac:
   hardenedRuntime: false
   category: public.app-category.developer-tools
   target: dmg
-  files: ['!node_modules/node-pty/prebuilds/win32-*/**']
+  files: [LICENSE, '!node_modules/node-pty/prebuilds/win32-*/**']
 win:
   target: nsis
-  files: ['!node_modules/node-pty/prebuilds/darwin-*/**']
+  files: [LICENSE, '!node_modules/node-pty/prebuilds/darwin-*/**']
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
@@ -44,6 +45,6 @@ linux:
   executableName: gitgraph
   maintainer: IlluzionzDev <IlluzionzDev@users.noreply.github.com>
   target: [AppImage, deb, rpm]
-  files: ['!node_modules/node-pty/prebuilds/**']
+  files: [LICENSE, '!node_modules/node-pty/prebuilds/**']
 deb:
   recommends: [git]
