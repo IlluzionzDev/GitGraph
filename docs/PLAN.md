@@ -6,13 +6,15 @@ It runs entirely on the user's machine: no accounts, no telemetry, no hosted ser
 ## 1. Principles
 
 1. **Local only.** The app never makes a network request of its own. The only traffic is what `git`
-   does when the user fetches, pulls, pushes or clones. The renderer is blocked from the network in
-   code, not just by convention.
+   does when the user fetches, pulls, pushes or clones, and a background `git fetch` of the open
+   repository. That runs every minute by default, never asks for a password and can be turned off.
+   The renderer is blocked from the network in code, not just by convention.
 2. **Real git.** Every operation runs the system `git`. Hooks, SSH config, credential helpers, commit
    signing and LFS behave exactly as they do in a terminal.
 3. **Nothing hidden.** Every command the app runs is listed in an activity log with its output.
 4. **Hard to lose work.** Undo/redo for history operations, trash instead of delete for untracked
-   files, `--force-with-lease` instead of `--force`, and a confirmation before anything destructive.
+   files, `--force-with-lease --force-if-includes` instead of `--force`, and a confirmation before
+   anything destructive.
 5. **Keyboard first.** Every action is in the command palette and the common ones have shortcuts.
 
 ## 2. Scope

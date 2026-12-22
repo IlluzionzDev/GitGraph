@@ -245,8 +245,8 @@ export function App() {
       const repo = getRepo(path ?? '')
       if (!path || !repo || repo.busy || repo.meta.remotes.length === 0) return
       // A failed background fetch is recorded in the activity log. It should not interrupt.
-      await git(path).fetch(null).catch(() => {})
-      await refresh(path)
+      await git(path).fetchInBackground().catch(() => {})
+      if (!getRepo(path)?.busy) await refresh(path)
     }, autoFetch * 60_000)
     return () => clearInterval(timer)
   }, [autoFetch])

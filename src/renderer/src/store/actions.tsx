@@ -657,7 +657,7 @@ export async function push(path: string, branch?: string, force = false): Promis
   const name = branch ?? getRepo(path)?.meta.head.branch
   if (!name) return toast('info', 'Check out a branch before pushing')
   if (force) {
-    const body = `This replaces the remote history of ${name}. It stops if someone else has pushed since your last fetch.`
+    const body = `This replaces the remote history of ${name}. It stops if the remote has commits that your branch never had.`
     if (!(await confirm(`Force push ${name}?`, body, 'Force push', 'danger'))) return
   }
   await run(path, `Pushing ${name}`, (api) => api.push({ branch: name, force }), {

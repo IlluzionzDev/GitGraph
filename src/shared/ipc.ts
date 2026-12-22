@@ -106,6 +106,8 @@ export interface RepoApi {
   stashDrop(sha: string): Promise<void>
 
   fetch(remote: string | null): Promise<void>
+  /** Fetches every remote without asking for passwords or holding up other calls. Never fails. */
+  fetchInBackground(): Promise<void>
   pull(mode: PullMode): Promise<void>
   push(input: PushInput): Promise<void>
   addRemote(name: string, url: string): Promise<void>
@@ -181,7 +183,7 @@ const repoMethods: MethodList<RepoApi> = {
   rebase: true, rebaseInteractive: true, cherryPick: true, revert: true, reset: true,
   continueOperation: true, skipOperation: true, abortOperation: true, resolve: true, createTag: true,
   deleteTag: true, pushTag: true, deleteRemoteTag: true, stashPush: true, stashApply: true,
-  stashDrop: true, fetch: true, pull: true, push: true, addRemote: true, editRemote: true,
+  stashDrop: true, fetch: true, fetchInBackground: true, pull: true, push: true, addRemote: true, editRemote: true,
   removeRemote: true, addWorktree: true, removeWorktree: true, updateSubmodule: true,
   patchText: true, applyPatchFile: true, undo: true, redo: true
 }

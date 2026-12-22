@@ -190,6 +190,9 @@ export function classify(text: string): GitErrorCode {
 /** Picks the most useful line out of git's output for a one-line message. */
 function summarise(text: string, code: number): string {
   if (/doing so would make\s+it empty/.test(text)) return 'That would leave the last commit empty. Reset to the commit before it instead.'
+  if (/\((stale info|remote ref updated since checkout)\)/.test(text)) {
+    return 'Force push stopped: the remote has commits that this branch never had. Pull them first.'
+  }
   const lines = text.split('\n').map((line) => line.trim())
   const important =
     lines.find((line) => /^(fatal|error):/i.test(line)) ??

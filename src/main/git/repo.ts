@@ -1,5 +1,6 @@
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import type { CommitInput, PushInput, RepoApi, Resolution, StashInput } from '../../shared/ipc'
 import type {
   DiffOptions,
@@ -38,6 +39,13 @@ export interface RepoHost {
   progress(text: string): void
 }
 
+/** Stops a background fetch whose connection died, so that later ones can run. */
+const BACKGROUND_LIMIT = 5 * 60_000
+/** How long the user's own network commands wait for a background fetch. */
+const BACKGROUND_WAIT = 5_000
+/** Turns off our password dialog and the windows of Git Credential Manager. */
+const NO_PROMPTS = { GITGRAPH_ASKPASS_SOCKET: '', GCM_INTERACTIVE: 'never' }
+
 const PATHS_FROM_STDIN = ['--pathspec-from-file=-', '--pathspec-file-nul']
 
 function gitError(message: string, code: GitErrorCode = 'unknown'): GitError {
@@ -55,6 +63,7 @@ export class Repo implements RepoApi {
   /** State from before a merge, rebase or pick that stopped on conflicts. */
   private pending: { label: string; before: RefState } | null = null
   private searchAbort: AbortController | null = null
+  private background: Promise<void> | null = null
 
   constructor(
     readonly paths: RepoPaths,
@@ -71,7 +80,9 @@ export class Repo implements RepoApi {
     return runGit(args, { cwd: this.cwd, write: true, ...options })
   }
 
-  private remote(args: string[]): Promise<RunResult> {
+  private async remote(args: string[]): Promise<RunResult> {
+    // When two fetches update the same branch at once, one of them fails.
+    if (this.background) await Promise.race([this.background, sleep(BACKGROUND_WAIT, undefined, { ref: false })])
     return this.git(args, { onProgress: (line) => this.host.progress(line) })
   }
 
@@ -569,6 +580,18 @@ export class Repo implements RepoApi {
     await this.enqueue(() => this.remote(['fetch', '--progress', '--prune', remote ? safeRef(remote) : '--all']))
   }
 
+  async fetchInBackground(): Promise<void> {
+    // This stays out of the queue, so a slow server does not hold up staging or committing.
+    // FETCH_HEAD is left alone because the user may be using it in a terminal.
+    this.background ??= this.git(['fetch', '--prune', '--no-write-fetch-head', '--all'], {
+      env: NO_PROMPTS,
+      signal: AbortSignal.timeout(BACKGROUND_LIMIT)
+    })
+      .then(() => {}, () => {})
+      .finally(() => (this.background = null))
+    await this.background
+  }
+
   pull(mode: PullMode): Promise<void> {
     const flags = { 'ff-only': ['--ff-only'], merge: ['--no-rebase', '--no-edit'], rebase: ['--rebase', '--autostash'] }[
       mode
@@ -578,7 +601,9 @@ export class Repo implements RepoApi {
 
   async push({ branch, force, publish }: PushInput): Promise<void> {
     await this.enqueue(async () => {
-      const flags = force ? ['--force-with-lease'] : []
+      // The lease alone only checks that the last fetch is current, which a background fetch makes
+      // true. The second flag also checks that the fetched commits were taken into this branch.
+      const flags = force ? ['--force-with-lease', '--force-if-includes'] : []
       if (publish) {
         const target = `refs/heads/${safeRef(branch)}:refs/heads/${safeRef(publish.name)}`
         await this.remote(['push', '--progress', ...flags, '-u', safeRef(publish.remote), target])

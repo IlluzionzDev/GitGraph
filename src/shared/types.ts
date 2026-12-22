@@ -253,7 +253,7 @@ export const DEFAULT_SETTINGS: Settings = {
   openTabs: [],
   activeTab: null,
   cloneDirectory: '',
-  autoFetchMinutes: 0,
+  autoFetchMinutes: 1,
   pullMode: 'ff-only',
   relativeDates: true,
   graphColumns: { author: true, date: true, sha: true },

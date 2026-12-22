@@ -145,3 +145,20 @@ test('asks for credentials in the app and hands them to git', async ({ repo, lau
   expect(seen).toContain('mia:secret')
   server.close()
 })
+
+test('fetches in the background without asking for a password', async ({ repo, launch }) => {
+  let requests = 0
+  const server = createServer((_request, response) => {
+    requests++
+    response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="test"' }).end()
+  })
+  await new Promise<void>((done) => void server.listen(0, '127.0.0.1', done))
+  repo.commit('first')
+  repo.git('remote', 'add', 'origin', `http://127.0.0.1:${(server.address() as AddressInfo).port}/x.git`)
+  const { page } = await launch([repo.root], { autoFetchMinutes: 0.01 })
+  await row(page, 'first').waitFor()
+  await expect.poll(() => requests).toBeGreaterThan(2)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('.toast')).toHaveCount(0)
+  server.close()
+})

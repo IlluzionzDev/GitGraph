@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { _electron, test as base, type ElectronApplication, type Page } from '@playwright/test'
+import type { Settings } from '../../src/shared/types'
 
 // The machine's own git settings can convert line endings or answer password prompts.
 const GIT_ENV = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
@@ -61,7 +62,7 @@ export interface Launched {
 interface Fixtures {
   dir: string
   repo: TestRepo
-  launch: (paths?: string[]) => Promise<Launched>
+  launch: (paths?: string[], settings?: Partial<Settings>) => Promise<Launched>
 }
 
 export const test = base.extend<Fixtures>({
@@ -77,10 +78,10 @@ export const test = base.extend<Fixtures>({
   launch: async ({ dir }, use) => {
     const running: ElectronApplication[] = []
     const profile = join(dir, 'profile')
-    await use(async (paths) => {
+    await use(async (paths, settings) => {
       if (paths) {
         mkdirSync(profile, { recursive: true })
-        writeFileSync(join(profile, 'settings.json'), JSON.stringify({ openTabs: paths, activeTab: paths[0] ?? null }))
+        writeFileSync(join(profile, 'settings.json'), JSON.stringify({ openTabs: paths, activeTab: paths[0] ?? null, ...settings }))
       }
       const app = await _electron.launch({
         // Set GITGRAPH_APP to the program inside a packaged build to test that instead.

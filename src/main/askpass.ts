@@ -22,7 +22,9 @@ socket.on('close', () => {
 })
 `
 
+// Background fetches clear the socket, so that they fail instead of asking.
 const SCRIPT = `#!/bin/sh
+[ -n "$GITGRAPH_ASKPASS_SOCKET" ] || exit 1
 ELECTRON_RUN_AS_NODE=1 exec "$GITGRAPH_ASKPASS_NODE" "$GITGRAPH_ASKPASS_CLIENT" "$@"
 `
 

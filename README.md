@@ -3,8 +3,8 @@
 A desktop Git client built around a visual commit graph, for macOS, Windows and Linux.
 
 It runs entirely on your machine. There are no accounts, no telemetry and no hosted services. The
-only network traffic is what `git` does when you fetch, pull, push or clone, and background fetching
-is off unless you turn it on in Settings.
+only network traffic is what `git` does when you fetch, pull, push or clone. GitGraph also fetches the
+open repository from its own remotes every minute, which you can slow down or turn off in Settings.
 
 ## Install
 
