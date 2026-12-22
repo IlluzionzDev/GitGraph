@@ -52,11 +52,13 @@ test('clones a repository and opens it', async ({ dir, repo, launch }) => {
 
 test('picks up changes made outside the app', async ({ repo, launch }) => {
   repo.commit('first', { 'a.txt': 'a\n' })
-  const { page } = await launch([repo.root])
+  const { app, page } = await launch([repo.root])
   await row(page, 'first').waitFor()
   repo.commit('from a terminal')
   await expect(row(page, 'from a terminal')).toBeVisible()
   repo.write('a.txt', 'edited\n')
+  // On Linux only the git folder is watched, so edits show up when the window gets the focus.
+  if (process.platform === 'linux') await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.emit('focus'))
   await expect(row(page, 'Uncommitted changes')).toBeVisible()
 })
 

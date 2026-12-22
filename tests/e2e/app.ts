@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { _electron, test as base, type ElectronApplication, type Page } from '@playwright/test'
 
+// The machine's own git settings can convert line endings or answer password prompts.
+const GIT_ENV = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
 const ROOT = join(import.meta.dirname, '../..')
 export const MOD = process.platform === 'darwin' ? 'Meta' : 'Control'
 
@@ -25,7 +27,7 @@ export class TestRepo {
       cwd: this.root,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }
+      env: { ...process.env, ...GIT_ENV, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }
     }).trimEnd()
   }
 
@@ -86,7 +88,7 @@ export const test = base.extend<Fixtures>({
         cwd: ROOT,
         env: {
           ...(process.env as Record<string, string>),
-          GIT_CONFIG_GLOBAL: '/dev/null',
+          ...GIT_ENV,
           SHELL: '/bin/sh',
           GITGRAPH_USER_DATA: profile,
           GITGRAPH_HIDDEN: '1',

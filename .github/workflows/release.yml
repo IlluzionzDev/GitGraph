@@ -1,0 +1,155 @@
+name: Release
+
+# Tests and packages GitGraph on every platform, then prepares a draft release with the installers.
+# Nobody else can see the draft until you publish it.
+#
+# To release: run `npm version patch` (or minor, or major), then `git push --follow-tags`.
+# To prepare a release for the current version without a tag, run this from the Actions tab.
+# Publishing the draft then creates the tag.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Check the version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      needed: ${{ steps.version.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version package.json)
+          needed=true
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME but package.json says $version."
+            exit 1
+          fi
+          # Drafts are not found here, only published releases.
+          if gh api --silent "repos/$GITHUB_REPOSITORY/releases/tags/v$version" 2>/dev/null; then
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              echo "::error::v$version is already published. Raise the version in package.json first."
+              exit 1
+            fi
+            # Publishing a draft creates its tag, which starts this workflow again.
+            echo "::notice::v$version is already published, so there is nothing to do."
+            needed=false
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.name }}
+    needs: plan
+    if: needs.plan.outputs.needed == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every build runs on the kind of machine it is for, so it can be tested there too.
+        include:
+          - name: macOS (Apple silicon)
+            runner: macos-latest
+            args: --mac --arm64
+            app: release/mac-arm64/GitGraph.app/Contents/MacOS/GitGraph
+          - name: macOS (Intel)
+            runner: macos-15-intel
+            args: --mac --x64
+            app: release/mac/GitGraph.app/Contents/MacOS/GitGraph
+          - name: Windows (x64)
+            runner: windows-latest
+            args: --win --x64
+            app: release/win-unpacked/GitGraph.exe
+          - name: Windows (ARM)
+            runner: windows-11-arm
+            args: --win --arm64
+            app: release/win-arm64-unpacked/GitGraph.exe
+          # The oldest Ubuntu available, so the terminal module also runs on older distributions.
+          - name: Linux (x64)
+            runner: ubuntu-22.04
+            args: --linux --x64
+            app: release/linux-unpacked/gitgraph
+          - name: Linux (ARM)
+            runner: ubuntu-22.04-arm
+            args: --linux --arm64
+            app: release/linux-arm64-unpacked/gitgraph
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck, lint and test
+        run: npm run check
+      - name: Package
+        run: npm run package -- ${{ matrix.args }} --publish never
+      - name: Test the packaged app
+        env:
+          APP: ${{ matrix.app }}
+        run: |
+          export GITGRAPH_APP="$PWD/$APP"
+          if [ "$RUNNER_OS" = Windows ]; then GITGRAPH_APP=$(cygpath -w "$GITGRAPH_APP"); fi
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npx playwright test; else npx playwright test; fi
+      - name: Keep the test output
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-${{ runner.os }}-${{ runner.arch }}
+          path: test-results
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installers-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            release/GitGraph-*.dmg
+            release/GitGraph-*.exe
+            release/GitGraph-*.AppImage
+            release/GitGraph-*.deb
+            release/GitGraph-*.rpm
+          if-no-files-found: error
+
+  release:
+    name: Prepare the draft release
+    needs: [plan, build]
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v${{ needs.plan.outputs.version }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: installers-*
+          path: installers
+          merge-multiple: true
+      - name: Create the draft
+        run: |
+          # Replace a draft left by an earlier run. A published release is never touched.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.draft and .tag_name == env.TAG) | .id' |
+            while read -r id; do gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$id"; done
+          sed "s/{version}/$VERSION/g" .github/release-notes.md > notes.md
+          gh release create "$TAG" installers/* --draft --target "$GITHUB_SHA" \
+            --title "GitGraph $VERSION" --notes-file notes.md --generate-notes

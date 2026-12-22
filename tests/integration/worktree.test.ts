@@ -27,11 +27,12 @@ describe('status and staging', () => {
   })
 
   it('stages and unstages literal paths, including deletions', async () => {
-    box.write('*.txt', 'star\n')
+    // As a pattern, this would match a.txt as well.
+    box.write('[a].txt', 'brackets\n')
     box.write('a.txt', 'changed\n')
-    await repo.stage(['*.txt'])
-    expect((await repo.status()).staged.map((f) => f.path)).toEqual(['*.txt'])
-    await repo.unstage(['*.txt'])
+    await repo.stage(['[a].txt'])
+    expect((await repo.status()).staged.map((f) => f.path)).toEqual(['[a].txt'])
+    await repo.unstage(['[a].txt'])
     expect((await repo.status()).staged).toEqual([])
     box.git('rm', '-q', '--cached', 'my file.txt')
     await repo.stageAll()

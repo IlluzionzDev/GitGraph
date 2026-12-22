@@ -1,12 +1,15 @@
 appId: app.gitgraph.desktop
 productName: GitGraph
-copyright: GitGraph
+copyright: Copyright (c) 2026 IlluzionzDev
 directories:
   output: release
   buildResources: build
 files:
   - out/**
   - package.json
+  - LICENSE
+  # Vite lists the other bundled libraries, but leaves out the web worker that uses this one.
+  - { from: node_modules/shiki, to: licenses/shiki, filter: LICENSE }
   # node-pty ships binaries for every platform, its sources and debug symbols. Keep what runs.
   - '!node_modules/node-pty/{src,deps,third_party,scripts,typings}/**'
   - '!node_modules/node-pty/**/*.{pdb,test.js,map,gyp}'
@@ -16,26 +19,31 @@ asarUnpack:
 # Uses the prebuilt node-pty for macOS and Windows. On Linux, `npm install` compiles it.
 npmRebuild: false
 electronLanguages: [en]
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
 publish: null
+# Each target is built for the machine it runs on. Pass --x64 or --arm64 to choose.
 mac:
-  # Ad-hoc signing: enough to run on this Mac, and never picks a certificate from the keychain.
-  # To give the app to others, set your own Developer ID here and turn the hardened runtime on.
+  # Ad-hoc signing: the app runs, but macOS asks people to confirm it the first time. The build never
+  # picks a certificate from the keychain. If you have a Developer ID, set it here and turn the
+  # hardened runtime on.
   identity: '-'
   hardenedRuntime: false
   category: public.app-category.developer-tools
-  target:
-    - { target: dmg, arch: [arm64, x64] }
-    - { target: zip, arch: [arm64, x64] }
+  target: dmg
   files: ['!node_modules/node-pty/prebuilds/win32-*/**']
 win:
-  target:
-    - { target: nsis, arch: [x64, arm64] }
-    - { target: zip, arch: [x64, arm64] }
+  target: nsis
   files: ['!node_modules/node-pty/prebuilds/darwin-*/**']
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
 linux:
+  # Linux desktops look for these sizes and can ignore a single large icon.
+  icon: build/icons
   category: Development
-  target: [AppImage, tar.gz]
+  executableName: gitgraph
+  maintainer: IlluzionzDev <IlluzionzDev@users.noreply.github.com>
+  target: [AppImage, deb, rpm]
   files: ['!node_modules/node-pty/prebuilds/**']
+deb:
+  recommends: [git]

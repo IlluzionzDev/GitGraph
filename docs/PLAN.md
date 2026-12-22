@@ -119,9 +119,12 @@ contents are saved as blobs first, so a discard can be undone too.
 
 ## 7. Packaging
 
-electron-builder makes a dmg and zip for macOS, an installer and zip for Windows, and an AppImage and
-tar.gz for Linux. Everything except `node-pty` is bundled, so it is the only runtime dependency. Its
-binaries are kept outside the archive because the system has to run them as files.
+electron-builder makes a dmg for macOS, an installer for Windows, and an AppImage, deb and rpm for
+Linux, each for Intel and ARM. Everything except `node-pty` is bundled, so it is the only runtime
+dependency. Its binaries are kept outside the archive because the system has to run them as files.
+
+The release workflow builds each version on the kind of machine it is for, and runs the end-to-end
+tests against the packaged app there. The result is a draft release, published by hand.
 
 macOS builds are signed ad hoc. The build never looks for a certificate in the keychain; signing for
 distribution is an explicit choice in `electron-builder.yml`.

@@ -3,6 +3,13 @@
   "productName": "GitGraph",
   "version": "0.1.0",
   "description": "A fast, fully local, cross-platform Git client with a visual commit graph.",
+  "license": "MIT",
+  "author": "IlluzionzDev",
+  "homepage": "https://github.com/IlluzionzDev/GitGraph",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/IlluzionzDev/GitGraph.git"
+  },
   "private": true,
   "type": "module",
   "main": "./out/main/index.js",

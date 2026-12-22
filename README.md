@@ -6,7 +6,23 @@ It runs entirely on your machine. There are no accounts, no telemetry and no hos
 only network traffic is what `git` does when you fetch, pull, push or clone, and background fetching
 is off unless you turn it on in Settings.
 
-## Run it
+## Install
+
+You need [git](https://git-scm.com/downloads). Then get the file for your system from the
+[latest release](https://github.com/IlluzionzDev/GitGraph/releases/latest).
+
+The app is not signed with a paid developer certificate, so your system asks you to confirm it the
+first time.
+
+- **macOS:** open the `.dmg` and drag GitGraph to Applications. Use `arm64` for Apple silicon and
+  `x64` for Intel. When macOS blocks the first launch, go to System Settings > Privacy & Security and
+  choose **Open Anyway**.
+- **Windows:** run the `.exe`. If SmartScreen appears, choose **More info**, then **Run anyway**.
+- **Debian and Ubuntu:** `sudo apt install ./GitGraph-*.deb`
+- **Fedora:** `sudo dnf install ./GitGraph-*.rpm`
+- **Any other Linux:** make the `.AppImage` executable with `chmod +x`, then run it.
+
+## Run from source
 
 You need [Node.js](https://nodejs.org) 22 or later and `git` on your `PATH`.
 
@@ -61,7 +77,7 @@ command by name.
 | `npm run check` | Typecheck, lint, and unit and integration tests |
 | `npm run test:e2e` | Build, then drive the real app with Playwright |
 | `npm run package:dir` | Build an unpacked app into `release/` |
-| `npm run package:mac` | Build installers. Also `:win` and `:linux` |
+| `npm run package:mac` | Build an installer into `release/`. Also `:win` and `:linux` |
 
 The code is in four parts:
 
@@ -72,9 +88,20 @@ The code is in four parts:
 
 [docs/PLAN.md](docs/PLAN.md) covers the design and the reasons behind it.
 
-### Before you share a build
+### Release
 
-- Builds are not signed with a certificate, so macOS and Windows will warn people who download them.
-  On macOS, set `mac.identity` in `electron-builder.yml` to your own Developer ID and turn on
-  `hardenedRuntime`.
-- Build the Linux version on Linux, because the terminal module is compiled there.
+```sh
+npm version patch
+git push --follow-tags
+```
+
+This starts the [release workflow](.github/workflows/release.yml), which tests and packages the app
+on macOS, Windows and Linux, for both Intel and ARM. It ends with a draft release that holds every
+installer. Look it over on the Releases page, then publish it.
+
+To get rid of the first-launch warning on macOS, set `mac.identity` in `electron-builder.yml` to a
+Developer ID and turn on `hardenedRuntime`.
+
+## Licence
+
+[MIT](LICENSE)
