@@ -72,6 +72,8 @@ function createWindow(settings: SettingsStore): void {
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#14171c' : '#f4f5f7',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 14, y: 13 },
+    // Installed apps and the Mac's Dock have the icon already. This is for Windows and Linux in development.
+    ...(!app.isPackaged && process.platform !== 'darwin' && { icon: join(app.getAppPath(), 'build/icon.png') }),
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       contextIsolation: true,

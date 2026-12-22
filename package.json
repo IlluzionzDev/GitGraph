@@ -17,8 +17,10 @@
     "node": ">=22"
   },
   "scripts": {
+    "predev": "node scripts/brand-dev-app.mjs",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "prestart": "node scripts/brand-dev-app.mjs",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "lint": "oxlint",
