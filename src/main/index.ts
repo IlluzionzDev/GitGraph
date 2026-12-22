@@ -144,10 +144,17 @@ else {
     app.on('activate', () => {
       if (!window) createWindow(settings)
     })
-    app.on('will-quit', () => {
+    let finished = false
+    app.on('will-quit', (event) => {
+      if (finished) return
+      finished = true
       dispose()
-      terminals.closeAll()
       askpass.stop()
+      if (!terminals.anyRunning) return
+      // A terminal that ends while the app is shutting down crashes it, so end them all first. Then
+      // quit from a later turn: Electron ignores a request made while it is handling this one.
+      event.preventDefault()
+      void terminals.closeAll().finally(() => setImmediate(() => app.quit()))
     })
   })
   app.on('window-all-closed', () => {

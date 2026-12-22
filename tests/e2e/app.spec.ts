@@ -73,6 +73,17 @@ test('runs a terminal in the repository', async ({ repo, launch }) => {
   expect(repo.git('tag')).toBe('made-in-terminal')
 })
 
+test('quits cleanly while a terminal is running', async ({ repo, launch }) => {
+  repo.commit('first')
+  const { app, page } = await launch([repo.root])
+  await row(page, 'first').waitFor()
+  await page.getByRole('button', { name: 'Terminal' }).click()
+  await page.locator('.xterm-rows').waitFor()
+  const ended = new Promise((resolve) => void app.process().once('exit', (code, signal) => resolve(signal ?? code)))
+  await app.close()
+  expect(await ended).toBe(0)
+})
+
 test('restores tabs, their order and the theme after a restart', async ({ dir, repo, launch }) => {
   repo.commit('first')
   const second = new TestRepo(dir, 'second')
