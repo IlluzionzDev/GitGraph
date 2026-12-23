@@ -98,10 +98,13 @@ export async function searchCommits(cwd: string, query: string, stashes: StashIn
     case 'author':
       args = [...base, '-i', '--fixed-strings', `--author=${value}`]
       break
-    case 'file':
-      // Brackets are common in the names of web pages, and rarely meant as a pattern.
-      args = [...base, '--', `:(icase)${/[*?]/.test(value) ? value.replace(/[[\]]/g, '\\$&') : `*${value.replace(/[[\]\\]/g, '\\$&')}*`}`]
+    case 'file': {
+      // Brackets are common in the names of web pages, and rarely meant as a pattern. As a set of one
+      // they stand for themselves. Escaping them does not work on Windows, where \ separates folders.
+      const plain = value.replaceAll('[', '[[]')
+      args = [...base, '--', `:(icase)${/[*?]/.test(value) ? plain : `*${process.platform === 'win32' ? plain : plain.replaceAll('\\', '\\\\')}*`}`]
       break
+    }
     case 'change':
       args = [...base, `-S${value}`]
       break

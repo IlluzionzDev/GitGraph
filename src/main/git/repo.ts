@@ -137,14 +137,18 @@ export class Repo extends Writer implements RepoApi {
   }
 
   /** Everything except files with conflicts. Staging one of those would mark it as resolved. */
-  private async allButConflicts(args: string[]): Promise<void> {
-    const conflicts = await conflictedPaths(this.cwd)
-    const input = ['.', ...conflicts.map((path) => `:(exclude,literal)${path}`)].join('\0')
-    await this.git([...args, ...PATHS_FROM_STDIN], { input, globs: true })
-  }
-
   async stageAll(): Promise<void> {
-    await this.enqueue(() => this.allButConflicts(['add', '-A']))
+    await this.enqueue(async () => {
+      const conflicts = new Set(await conflictedPaths(this.cwd))
+      if (conflicts.size === 0) return this.git(['add', '-A'])
+      // Newer versions of git (2.55, not 2.39) also add files with conflicts that they were told to leave out.
+      const lists = await Promise.all([
+        runGit(['diff-files', '--name-only', '-z'], { cwd: this.cwd }),
+        runGit(['ls-files', '--others', '--exclude-standard', '--directory', '--no-empty-directory', '-z'], { cwd: this.cwd })
+      ])
+      const paths = lists.flatMap((list) => list.stdout.split('\0')).filter((path) => path && !conflicts.has(path))
+      if (paths.length) await this.onPaths(['add', '-A'], paths)
+    })
   }
 
   async unstage(paths: string[]): Promise<void> {
@@ -152,8 +156,12 @@ export class Repo extends Writer implements RepoApi {
   }
 
   async unstageAll(): Promise<void> {
-    // Without paths, this would also end a merge that is in progress.
-    await this.enqueue(() => this.allButConflicts(['reset', '-q']))
+    await this.enqueue(async () => {
+      const conflicts = await conflictedPaths(this.cwd)
+      // Without paths, this would also end a merge that is in progress.
+      const input = ['.', ...conflicts.map((path) => `:(exclude,literal)${path}`)].join('\0')
+      await this.git(['reset', '-q', ...PATHS_FROM_STDIN], { input, globs: true })
+    })
   }
 
   applyPatch(patch: string, target: 'stage' | 'unstage' | 'discard', path: string): Promise<void> {
@@ -313,7 +321,8 @@ export class Repo extends Writer implements RepoApi {
 
   /** Git succeeds even when the changes it had put aside do not fit any more, and only mentions it. */
   private checkAutostash({ stdout, stderr }: RunResult): void {
-    if (/autostash resulted in conflicts/i.test(stdout + stderr)) {
+    // The second wording is the one of newer versions.
+    if (/autostash resulted in conflicts|applying them\s+resulted in conflicts|could not apply autostash/i.test(stdout + stderr)) {
       fail('That worked, but your uncommitted changes did not fit on top. They are in the stash list.')
     }
   }

@@ -1,4 +1,4 @@
-import { watch, type FSWatcher } from 'node:fs'
+import { statSync, watch, type FSWatcher } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { runGit } from './git/exec'
 import type { RepoPaths } from './git/paths'
@@ -11,6 +11,14 @@ const MAX_FOLDERS = 200
 
 /** Parts of the git folder that change without anything the interface shows changing. */
 const QUIET = /^(objects|logs|lfs|gitgraph|hooks|worktrees\/[^/]+\/logs)(\/|$)|\.lock$/
+
+function isFolder(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
 
 /**
  * Reports changes made outside the app: commits in a terminal, edits in an editor, and so on.
@@ -40,9 +48,12 @@ export class RepoWatcher {
       this.add(join(commonDir, 'refs'), true, () => this.schedule('refs'))
       return
     }
-    this.add(root, true, (file) => {
-      if (file === '.git' || file.startsWith(`.git${sep}`)) this.gitChange(file.slice(5))
-      else this.fileChange(file.replaceAll('\\', '/'))
+    this.add(root, true, (file, event) => {
+      // Windows also reports every folder that something changed in, as a change next to that folder.
+      const echo = process.platform === 'win32' && event === 'change'
+      if (file === '.git' || file.startsWith(`.git${sep}`)) {
+        if (!echo || file !== '.git') this.gitChange(file.slice(5))
+      } else this.fileChange(file.replaceAll('\\', '/'), echo)
     })
     // Linked worktrees and submodules keep their git folder somewhere else.
     for (const dir of new Set([gitDir, commonDir])) {
@@ -57,9 +68,9 @@ export class RepoWatcher {
     this.watchers = []
   }
 
-  private add(path: string, recursive: boolean, handler: (file: string) => void): void {
+  private add(path: string, recursive: boolean, handler: (file: string, event: string) => void): void {
     try {
-      const watcher = watch(path, { recursive, persistent: false }, (_event, file) => handler(file ?? ''))
+      const watcher = watch(path, { recursive, persistent: false }, (event, file) => handler(file ?? '', event))
       watcher.on('error', () => watcher.close())
       this.watchers.push(watcher)
     } catch {
@@ -75,7 +86,7 @@ export class RepoWatcher {
     this.schedule(path === 'index' ? 'files' : 'refs')
   }
 
-  private fileChange(path: string): void {
+  private fileChange(path: string, maybeFolder: boolean): void {
     if (path === '.gitignore' || path.endsWith('/.gitignore')) this.ignored.clear()
     const parts = path.split('/')
     let folder = ''
@@ -83,6 +94,7 @@ export class RepoWatcher {
       folder += `${part}/`
       if (this.ignored.has(folder)) return
     }
+    if (maybeFolder && isFolder(join(this.paths.root, path))) return
     // A change right in the root folder has no folder to look up, and always counts.
     this.folders.add(folder)
     this.schedule('files')

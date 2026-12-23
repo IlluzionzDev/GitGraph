@@ -31,6 +31,19 @@ describe('staging everything during a merge', () => {
     expect([status.staged.map((f) => f.path), status.conflicts.map((f) => f.path)]).toEqual([['extra.txt'], ['a.txt']])
   })
 
+  it('stages every other kind of change', async () => {
+    await repo.abortOperation()
+    box.commit('more', { 'gone.txt': 'g\n', 'edit.txt': 'e\n', '[id].txt': 'i\n', '.gitignore': 'build/\n' })
+    expect(await outcome(repo.merge('feature', 'main', 'default'))).toBe('conflict')
+    unlinkSync(join(box.root, 'gone.txt'))
+    for (const name of ['edit.txt', '[id].txt', ' space.txt', 'new/deep/n.txt', 'build/o.js']) box.write(name, 'x\n')
+    await repo.stageAll()
+    const status = await statusOf(repo)
+    expect(status.conflicts.map((f) => f.path)).toEqual(['a.txt'])
+    expect(status.unstaged).toEqual([])
+    expect(status.staged.map((f) => f.path).toSorted()).toEqual([' space.txt', '[id].txt', 'edit.txt', 'gone.txt', 'new/deep/n.txt'])
+  })
+
   it('keeps the merge when unstaging everything', async () => {
     await repo.resolve('a.txt', { kind: 'content', text: 'both\n' })
     await repo.unstageAll()
