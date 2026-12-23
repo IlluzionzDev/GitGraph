@@ -186,3 +186,31 @@ test('keeps names and buttons in reach in the smallest window', async ({ repo, l
   const last = (await page.getByRole('button', { name: 'Blame' }).boundingBox())!
   expect(last.x + last.width).toBeLessThanOrEqual(pane.x + pane.width)
 })
+
+test('puts file history above the diff in the smallest window', async ({ repo, launch }) => {
+  for (let i = 1; i <= 12; i++) repo.commit(`change ${i}`, { 'a.txt': `${i}\n` })
+  repo.write('a.txt', 'now\n')
+  const { app, page } = await launch([repo.root])
+  await file(page, 'Unstaged files', 'a.txt').click()
+  await page.getByRole('button', { name: 'File history' }).click()
+  const list = page.getByRole('listbox', { name: 'Commits that changed this file' })
+  const boxes = async () => ({ list: (await list.boundingBox())!, diff: (await page.locator('.history .diff').boundingBox())! })
+  await page.locator('.history .diff-row').first().waitFor()
+  const wide = await boxes()
+  expect(wide.diff.x).toBeGreaterThanOrEqual(wide.list.x + wide.list.width)
+  // Without buttons to stage, the bar above the diff has room for everything on one row.
+  await expect(page.locator('.history .diff .file-stat')).toBeVisible()
+  expect((await page.locator('.history .diff .view-head').boundingBox())!.height).toBeLessThan(50)
+
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(900, 600))
+  await expect.poll(async () => (await boxes()).diff.width).toBe((await boxes()).list.width)
+  const narrow = await boxes()
+  expect(narrow.diff.y).toBeGreaterThanOrEqual(narrow.list.y + narrow.list.height)
+  expect(narrow.diff.height).toBeGreaterThan(narrow.list.height)
+
+  // The whole list can still be reached.
+  await list.focus()
+  for (let i = 0; i < 11; i++) await page.keyboard.press('ArrowDown')
+  await expect(page.locator('.history-row.is-selected')).toContainText('change 1')
+  await expect(page.locator('.history-row.is-selected')).toBeInViewport({ ratio: 1 })
+})

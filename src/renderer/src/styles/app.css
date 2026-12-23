@@ -406,11 +406,11 @@ kbd {
 .head-divider { width: 1px; height: 18px; background: var(--line); margin: 0 3px; }
 .diff, .blame, .history, .merge, .rebase { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .diff { container-type: inline-size; }
-@container (max-width: 639px) { .diff .view-head > :is(.file-stat, .muted) { display: none; } }
-/* The name of the file gets a row of its own, above the buttons. */
+/* With buttons to stage or discard there is less room. First the counts go, then the name of the file gets its own row. */
+@container (max-width: 639px) { .diff .view-head:has(> .button) > :is(.file-stat, .muted) { display: none; } }
 @container (max-width: 559px) {
-  .diff .view-head { flex-wrap: wrap; row-gap: 4px; padding-block: 6px; }
-  .diff .view-title { flex: 1 0 calc(100% - 40px); }
+  .diff .view-head:has(> .button) { flex-wrap: wrap; row-gap: 4px; padding-block: 6px; }
+  .diff .view-head:has(> .button) > .view-title { flex: 1 0 calc(100% - 40px); }
 }
 .diff-frame { --sx: 0px; --gutter: 108px; position: relative; flex: 1; min-height: 0; display: grid; grid-template: 1fr auto / 1fr 9px; font-family: var(--mono); font-variant-ligatures: none; }
 .diff-frame.is-split { --gutter: 66px; }
@@ -462,6 +462,12 @@ kbd {
 .history-body { flex: 1; min-height: 0; display: flex; }
 .history-list { width: 290px; flex: none; border-right: 1px solid var(--line); overflow-x: hidden; }
 .history-body > .diff { flex: 1; }
+/* Without room for both side by side, the list goes above the diff. The cut-off row shows there is more. */
+.history { container-type: inline-size; }
+@container (max-width: 759px) {
+  .history-body { flex-direction: column; }
+  .history-list { width: auto; flex: 0 1 auto; max-height: min(175px, 40%); border-right: 0; border-bottom: 1px solid var(--line); }
+}
 .history-row { position: absolute; inset-inline: 0; display: flex; align-items: center; gap: 10px; padding: 0 12px; }
 .history-row:hover { background: var(--hover); }
 .history-row.is-selected { background: var(--select); }
