@@ -1,9 +1,10 @@
 import { lstatSync, rmSync, symlinkSync, unlinkSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Journal } from '../../src/main/git/journal'
 import type { Repo } from '../../src/main/git/repo'
-import { Sandbox, WINDOWS, diverge, load, nextUndo, outcome, rebaseWith, statusOf } from './helpers'
+import { Sandbox, WINDOWS, diverge, load, nextUndo, outcome, pause, rebaseWith, statusOf } from './helpers'
 
 let box: Sandbox
 let repo: Repo
@@ -221,6 +222,17 @@ describe('undo and redo', () => {
     } finally {
       fresh.destroy()
     }
+  })
+
+  it('waits for a program that has a file open', async () => {
+    box.write('a.txt', 'changed\n')
+    await repo.discard(['a.txt'], [])
+    const reader = await open(join(box.root, 'a.txt'), 'r')
+    const undone = repo.undo()
+    await pause(150)
+    await reader.close()
+    await undone
+    expect(box.read('a.txt')).toBe('changed\n')
   })
 
   it('never leaves a file missing while it is put back', async () => {

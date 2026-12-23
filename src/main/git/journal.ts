@@ -5,6 +5,22 @@ import type { UndoResult, UndoStep } from '../../shared/types'
 import { gitError, runGit, type RunOptions, type RunResult } from './exec'
 import { inside } from './paths'
 
+/**
+ * Windows does not let go of a file while another program has it open. Editors and virus scanners
+ * do that for a moment, so try again for about a second.
+ */
+async function persist(change: () => Promise<void>): Promise<void> {
+  for (let wait = 10; ; wait *= 2) {
+    try {
+      return await change()
+    } catch (error) {
+      const { code = '' } = error as NodeJS.ErrnoException
+      if (process.platform !== 'win32' || wait > 640 || !['EPERM', 'EACCES', 'EBUSY'].includes(code)) throw error
+    }
+    await new Promise((resolve) => setTimeout(resolve, wait))
+  }
+}
+
 /** How to move the current branch when undoing: keep changes staged, unstaged, or untouched. */
 export type HeadMode = 'soft' | 'mixed' | 'keep'
 
@@ -269,7 +285,7 @@ export class Journal {
       if (kind === 'folder') continue
       const full = inside(this.root, path)
       if (blob === null) {
-        await rm(full, { force: true })
+        await persist(() => rm(full, { force: true }))
         continue
       }
       const { buffer } = await runGit(['cat-file', 'blob', blob], { cwd: this.root })
@@ -283,7 +299,7 @@ export class Journal {
           await chmod(fresh, mode)
         }
         // Takes the place of a symbolic link too, instead of changing the file it points at.
-        await rename(fresh, full)
+        await persist(() => rename(fresh, full))
       } catch (error) {
         await rm(fresh, { force: true })
         throw error
