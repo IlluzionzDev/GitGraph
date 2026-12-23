@@ -6,6 +6,7 @@ export default defineConfig({
   expect: { timeout: 5000 },
   // Every test has its own app, profile and repository, so they can run side by side.
   fullyParallel: true,
-  workers: process.env.CI ? 2 : 4,
+  // On Windows and Linux, build machines show the window. Two of those would share one mouse.
+  workers: process.env.CI ? (process.platform === 'darwin' ? 2 : 1) : 4,
   reporter: 'list'
 })

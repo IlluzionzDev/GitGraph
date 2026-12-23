@@ -8,6 +8,10 @@ import type { Settings } from '../../src/shared/types'
 // The machine's own git settings can convert line endings or answer password prompts.
 const GIT_ENV = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
 const ROOT = join(import.meta.dirname, '../..')
+// Tests run in a hidden window, so that they are not in the way. On Windows and Linux such a window
+// can stop drawing, which clicks wait for. Build machines show it, also when another one covers it.
+const SHOWN = Boolean(process.env.CI) && process.platform !== 'darwin'
+const FLAGS = SHOWN ? ['--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows'] : []
 export const MOD = process.platform === 'darwin' ? 'Meta' : 'Control'
 
 export class TestRepo {
@@ -85,14 +89,14 @@ export const test = base.extend<Fixtures>({
       }
       const app = await _electron.launch({
         // Set GITGRAPH_APP to the program inside a packaged build to test that instead.
-        ...(process.env.GITGRAPH_APP ? { executablePath: process.env.GITGRAPH_APP } : { args: [ROOT] }),
+        ...(process.env.GITGRAPH_APP ? { executablePath: process.env.GITGRAPH_APP, args: FLAGS } : { args: [ROOT, ...FLAGS] }),
         cwd: ROOT,
         env: {
           ...(process.env as Record<string, string>),
           ...GIT_ENV,
           SHELL: '/bin/sh',
           GITGRAPH_USER_DATA: profile,
-          GITGRAPH_HIDDEN: '1',
+          GITGRAPH_HIDDEN: SHOWN ? '' : '1',
           GITGRAPH_SKIP_SHELL_ENV: '1'
         }
       })
