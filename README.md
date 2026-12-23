@@ -6,6 +6,73 @@ It runs entirely on your machine. There are no accounts, no telemetry and no hos
 only network traffic is what `git` does when you fetch, pull, push or clone. GitGraph also fetches the
 open repository from its own remotes every minute, which you can slow down or turn off in Settings.
 
+## Showcase
+
+See every branch, tag, stash and uncommitted change in one graph. Click a commit to see what changed.
+
+<img src="docs/screenshots/graph.webp" alt="GitGraph showing a commit graph with three lanes of branches, and the details of the selected commit">
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**Commit exactly what you mean**<br>
+Stage or discard files, hunks or single lines.
+
+<img src="docs/screenshots/stage-lines.webp" alt="A diff with four lines selected and buttons to stage or discard just those lines">
+
+</td>
+<td width="50%" valign="top">
+
+**Read changes side by side**<br>
+Or in one column, with the changed words marked.
+
+<img src="docs/screenshots/split-diff.webp" alt="Old and new versions of a TypeScript file next to each other">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**Tidy up before you push**<br>
+Reorder, reword, squash or drop commits in an interactive rebase.
+
+<img src="docs/screenshots/rebase.webp" alt="Seven commits in a rebase, with one dropped, one folded into another and one being reworded">
+
+</td>
+<td width="50%" valign="top">
+
+**Resolve conflicts line by line**<br>
+Tick what to keep from each side and watch the result build up.
+
+<img src="docs/screenshots/conflict.webp" alt="A merge conflict with lines ticked on both sides and the merged result below">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**Drag a branch onto another**<br>
+Then choose to merge, squash, fast-forward or rebase.
+
+<img src="docs/screenshots/drag-to-merge.webp" alt="A menu of ways to combine two branches, opened by dropping one on the other">
+
+</td>
+<td width="50%" valign="top">
+
+**Keep your hands on the keyboard**<br>
+<kbd>⌘P</kbd> or <kbd>Ctrl</kbd>+<kbd>P</kbd> finds commands and branches by name.
+
+<img src="docs/screenshots/commands.webp" alt="The command palette listing commands with their shortcuts">
+
+</td>
+</tr>
+</table>
+
+It comes with a light theme too, and a terminal that opens in your repository.
+
+<img src="docs/screenshots/light-theme.webp" alt="The commit graph in the light theme, with a terminal open below it">
+
 ## Install
 
 You need [git](https://git-scm.com/downloads). Then get the file for your system from the
@@ -77,6 +144,7 @@ command by name.
 | `pnpm run dev` | Run with live reload |
 | `pnpm run check` | Typecheck, lint, and unit and integration tests |
 | `pnpm run test:e2e` | Build, then drive the real app with Playwright |
+| `pnpm run screenshots` | Build, then retake the pictures in this readme on a made-up project |
 | `pnpm run package:dir` | Build an unpacked app into `release/` |
 | `pnpm run package:mac` | Build an installer into `release/`. Also `:win` and `:linux` |
 

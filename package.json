@@ -28,6 +28,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "pnpm run build && playwright test",
+    "screenshots": "pnpm run build && node scripts/screenshots.mjs",
     "check": "pnpm run typecheck && pnpm run lint && pnpm run test",
     "postinstall": "node scripts/postinstall.mjs",
     "package": "pnpm run build && electron-builder",
