@@ -20,8 +20,12 @@ const env = {
 }
 configureGit({ baseEnv: env })
 
+/** Windows does not allow every name, link or permission that the tests use elsewhere. */
+export const WINDOWS = process.platform === 'win32'
+
 export class Sandbox {
-  readonly dir = realpathSync(mkdtempSync(join(tmpdir(), 'gitgraph-test-')))
+  // The native one also writes out the short names that Windows has for folders.
+  readonly dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'gitgraph-test-')))
   readonly trashed: string[] = []
   private clock = 1_700_000_000
 

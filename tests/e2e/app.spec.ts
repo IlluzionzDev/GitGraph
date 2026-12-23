@@ -2,7 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { MOD, TestRepo, expect, file, menuItem, row, test } from './app'
+import { MOD, TestRepo, expect, file, menuItem, noticeEdits, row, test } from './app'
 
 test('welcomes a new user', async ({ launch }) => {
   const { page } = await launch()
@@ -57,8 +57,7 @@ test('picks up changes made outside the app', async ({ repo, launch }) => {
   repo.commit('from a terminal')
   await expect(row(page, 'from a terminal')).toBeVisible()
   repo.write('a.txt', 'edited\n')
-  // On Linux only the git folder is watched, so edits show up when the window gets the focus.
-  if (process.platform === 'linux') await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.emit('focus'))
+  await noticeEdits(app)
   await expect(row(page, 'Uncommitted changes')).toBeVisible()
 })
 
@@ -196,12 +195,17 @@ test('puts file history above the diff in the smallest window', async ({ repo, l
   const list = page.getByRole('listbox', { name: 'Commits that changed this file' })
   const boxes = async () => ({ list: (await list.boundingBox())!, diff: (await page.locator('.history .diff').boundingBox())! })
   await page.locator('.history .diff-row').first().waitFor()
+  // Zooming out makes room on any screen, also on one that is too small for a wide window.
+  const zoom = (factor: number) => app.evaluate(({ BrowserWindow }, to) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(to), factor)
+  await zoom(0.5)
+  await expect.poll(async () => (await boxes()).diff.y).toBeLessThan((await boxes()).list.y + 1)
   const wide = await boxes()
   expect(wide.diff.x).toBeGreaterThanOrEqual(wide.list.x + wide.list.width)
   // Without buttons to stage, the bar above the diff has room for everything on one row.
   await expect(page.locator('.history .diff .file-stat')).toBeVisible()
   expect((await page.locator('.history .diff .view-head').boundingBox())!.height).toBeLessThan(50)
 
+  await zoom(1)
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(900, 600))
   await expect.poll(async () => (await boxes()).diff.width).toBe((await boxes()).list.width)
   const narrow = await boxes()

@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, normalize } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { resolveRepo } from '../../src/main/git/paths'
 import { Repo } from '../../src/main/git/repo'
@@ -108,7 +108,7 @@ describe('remotes and submodules', () => {
     box.gitIn(inner, 'worktree', 'add', '-q', '-b', 'topic', linked)
     const submodule = new Repo(await resolveRepo(inner), { trash: async () => {}, progress: () => {} })
     const { meta } = await load(submodule)
-    expect(meta.worktrees.map((tree) => [tree.path, tree.isMain, tree.isCurrent])).toEqual([[inner, true, true], [linked, false, false]])
+    expect(meta.worktrees.map((tree) => [normalize(tree.path), tree.isMain, tree.isCurrent])).toEqual([[inner, true, true], [linked, false, false]])
   })
 
   it('fetches the contents of a submodule', async () => {

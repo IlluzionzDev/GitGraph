@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Repo } from '../../src/main/git/repo'
 import { buildPatch, hunkKeys, lineKey, parseDiff, type FileDiff } from '../../src/shared/diff'
 import type { DiffSource } from '../../src/shared/types'
-import { DIFF, Sandbox, lines, load, nextUndo, outcome, statusOf } from './helpers'
+import { DIFF, Sandbox, WINDOWS, lines, load, nextUndo, outcome, statusOf } from './helpers'
 
 let box: Sandbox
 let repo: Repo
@@ -71,7 +71,8 @@ describe('staging single lines', () => {
 })
 
 describe('discarding', () => {
-  const ODD = ['new\nline.txt', '"q".txt', 'Icon\r', '-dash', '*.txt', 'é ü.txt', '..dots', 'run.sh', '[id].txt', ':x']
+  const ODD = ['-dash', 'é ü.txt', '..dots', 'run.sh', '[id].txt']
+  if (!WINDOWS) ODD.push('new\nline.txt', '"q".txt', 'Icon\r', '*.txt', ':x')
 
   it('can be undone for every kind of name', async () => {
     for (const name of ODD) box.write(name, 'before\n')
@@ -82,10 +83,11 @@ describe('discarding', () => {
     expect(ODD.map((name) => box.read(name))).toEqual(ODD.map(() => 'before\n'))
     await repo.undo()
     expect(ODD.map((name) => box.read(name))).toEqual(ODD.map(() => 'edited\n'))
-    expect(statSync(join(box.root, 'run.sh')).mode & 0o100).toBeTruthy()
+    if (!WINDOWS) expect(statSync(join(box.root, 'run.sh')).mode & 0o100).toBeTruthy()
   })
 
-  it('can be undone for a symbolic link', async () => {
+  // Git for Windows writes links as plain files.
+  it.skipIf(WINDOWS)('can be undone for a symbolic link', async () => {
     const link = join(box.root, 'link')
     symlinkSync('a.txt', link)
     box.commit('link')
@@ -97,7 +99,7 @@ describe('discarding', () => {
     expect(readlinkSync(link)).toBe('elsewhere')
   })
 
-  it('records what changed when it fails half way', async () => {
+  it.skipIf(WINDOWS)('records what changed when it fails half way', async () => {
     box.commit('two', { 'x/b.txt': 'b\n' })
     box.write('a.txt', 'a work\n')
     box.write('x/b.txt', 'b work\n')
@@ -152,13 +154,14 @@ describe('patches', () => {
 
 describe('finding files', () => {
   it('reads the history of oddly named files', async () => {
-    box.commit('odd', { 'we"ird.txt': lines(1, 9), 'tab\there.txt': 'x\n' })
-    box.git('mv', 'we"ird.txt', 'new\tname.txt')
+    const [before, after, other] = WINDOWS ? ["we'ird é.txt", 'new [name].txt', 'here.txt'] : ['we"ird.txt', 'new\tname.txt', 'tab\there.txt']
+    box.commit('odd', { [before]: lines(1, 9), [other]: 'x\n' })
+    box.git('mv', before, after)
     box.commit('rename')
-    const history = await repo.fileHistory('new\tname.txt', null)
+    const history = await repo.fileHistory(after, null)
     expect(history.map(({ commit, status, path, oldPath }) => [commit.subject, status, path, oldPath])).toEqual([
-      ['rename', 'R', 'new\tname.txt', 'we"ird.txt'],
-      ['odd', 'A', 'we"ird.txt', undefined]
+      ['rename', 'R', after, before],
+      ['odd', 'A', before, undefined]
     ])
   })
 

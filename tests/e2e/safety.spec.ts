@@ -1,27 +1,26 @@
 import { chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
-import { MOD, TestRepo, expect, file, menuItem, row, test } from './app'
+import { MOD, TestRepo, expect, file, menuItem, noticeEdits, row, test } from './app'
 
 const summary = (page: Page) => page.getByLabel('Commit summary')
 const toast = (page: Page, text: string) => page.locator('.toast', { hasText: text })
 const amend = (page: Page) => page.getByLabel('Amend last commit')
 
-/** Holds back the answer to one call, the way a slow repository or network would. */
-async function delay(app: ElectronApplication, method: string, ms: number): Promise<void> {
-  await app.evaluate(
-    ({ ipcMain }, held) => {
-      type Handler = (event: unknown, path: string, method: string, args: unknown[]) => Promise<unknown>
-      // oxlint-disable-next-line no-underscore-dangle
-      const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
-      const answer = handlers.get('repo')!
-      handlers.set('repo', async (event, path, name, args) => {
-        if (name === held.method) await new Promise((resolve) => setTimeout(resolve, held.ms))
-        return answer(event, path, name, args)
-      })
-    },
-    { method, ms }
-  )
+/** Holds back one kind of call, the way a slow repository or network would, until the returned function is called. */
+async function hold(app: ElectronApplication, method: string): Promise<() => Promise<void>> {
+  await app.evaluate(({ ipcMain }, held) => {
+    type Handler = (event: unknown, path: string, method: string, args: unknown[]) => Promise<unknown>
+    // oxlint-disable-next-line no-underscore-dangle
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
+    const answer = handlers.get('repo')!
+    const released = new Promise<void>((resolve) => Object.assign(globalThis, { release: resolve }))
+    handlers.set('repo', async (event, path, name, args) => {
+      if (name === held) await released
+      return answer(event, path, name, args)
+    })
+  }, method)
+  return () => app.evaluate(() => (globalThis as unknown as { release: () => void }).release())
 }
 
 /** Leaves a merge open, with a conflict in the middle line of a.txt. */
@@ -67,10 +66,11 @@ test.describe('commit messages', () => {
     await amend(page).uncheck()
     await expect(summary(page)).toHaveValue('notes for the next one')
     await summary(page).fill('')
-    await delay(app, 'headMessage', 500)
+    const release = await hold(app, 'headMessage')
     await amend(page).check()
     await summary(page).fill('typed at once')
-    await page.waitForTimeout(800)
+    await release()
+    await page.waitForTimeout(500)
     await expect(summary(page)).toHaveValue('typed at once')
   })
 
@@ -94,7 +94,7 @@ test.describe('commit messages', () => {
     repo.commit('topic change', { 'a.txt': 'theirs\n' })
     repo.git('checkout', '-q', 'main')
     repo.commit('main change', { 'a.txt': 'ours\n' })
-    const { page } = await launch([repo.root])
+    const { app, page } = await launch([repo.root])
     await row(page, 'main change').waitFor()
     await page.keyboard.press('c')
     await summary(page).fill('half-written note')
@@ -103,6 +103,7 @@ test.describe('commit messages', () => {
     await expect(page.getByLabel('Merge message')).toHaveValue("Merge branch 'topic'")
     // Staging everything leaves the conflict open.
     repo.write('notes.txt', 'mine\n')
+    await noticeEdits(app)
     await page.getByRole('button', { name: 'Stage all', exact: true }).click()
     await expect(file(page, 'Staged files', 'notes.txt')).toBeVisible()
     await expect(page.locator('.conflicts')).toContainText('a.txt')
@@ -131,8 +132,8 @@ test.describe('commit messages', () => {
     repo.commit('first', { 'a.txt': 'a\n', 'b.txt': 'b\n' })
     repo.write('a.txt', 'a2\n')
     repo.git('add', 'a.txt')
-    repo.write('locked.txt', 'x\n')
-    chmodSync(join(repo.root, 'locked.txt'), 0)
+    // Git refuses to add a repository without commits.
+    repo.git('init', '-q', 'nested')
     const { page } = await launch([repo.root])
     await summary(page).fill('everything')
     await page.keyboard.press(`${MOD}+Shift+Enter`)
@@ -224,11 +225,12 @@ test.describe('a planned rebase', () => {
     await row(page, 'x').waitFor()
     await page.getByRole('tab', { name: 'project' }).click()
     await expect(message).toHaveValue('a better message')
-    await delay(app, 'fetch', 1000)
+    const release = await hold(app, 'fetch')
     await page.getByRole('button', { name: 'Fetch' }).click()
     await page.getByRole('button', { name: 'Start rebase' }).click()
     await expect(toast(page, 'Still busy')).toBeVisible()
     await expect(message).toHaveValue('a better message')
+    await release()
   })
 
   test('starts again when the branch moves', async ({ repo, launch }) => {
@@ -268,11 +270,12 @@ test('shows one dialog at a time, and leaves the tabs alone meanwhile', async ({
   repo.git('remote', 'add', 'origin', repo.root)
   const { app, page } = await launch([repo.root])
   await row(page, 'first').waitFor()
-  await delay(app, 'push', 700)
+  const release = await hold(app, 'push')
   await page.keyboard.press(`${MOD}+Shift+p`)
   await page.keyboard.press(`${MOD}+b`)
   await page.getByLabel('Branch name').fill('typed')
-  await page.waitForTimeout(1000)
+  await release()
+  await page.waitForTimeout(500)
   await expect(page.getByLabel('Branch name')).toHaveValue('typed')
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.send('event', 'command', { id: 'tab.close' }))
   await page.getByRole('button', { name: 'Cancel' }).click()

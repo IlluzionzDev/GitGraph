@@ -109,6 +109,11 @@ export const test = base.extend<Fixtures>({
 
 export { expect } from '@playwright/test'
 
+/** On Linux only the git folder is watched, so edits show up when the window gets the focus. */
+export async function noticeEdits(app: ElectronApplication): Promise<void> {
+  if (process.platform === 'linux') await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.emit('focus'))
+}
+
 export const row = (page: Page, text: string) => page.locator('.commit-row', { hasText: text })
 export const menuItem = (page: Page, name: string) => page.getByRole('menuitem', { name, exact: true })
 export const file = (page: Page, list: 'Staged files' | 'Unstaged files' | 'Changed files', name: string) =>

@@ -5,7 +5,7 @@ import { Environment } from '../../src/main/environment'
 import { resolveRepo } from '../../src/main/git/paths'
 import type { Repo } from '../../src/main/git/repo'
 import { RepoWatcher } from '../../src/main/watcher'
-import { Sandbox, outcome, pause } from './helpers'
+import { Sandbox, WINDOWS, outcome, pause } from './helpers'
 
 let box: Sandbox
 let repo: Repo
@@ -58,11 +58,13 @@ it('classifies errors by what git says, not by names in it', async () => {
   box.write('src/conflict.ts', 'dirty\n')
   expect(await outcome(repo.checkout('fix-conflicts', 'keep'))).toBe('dirty-worktree')
   renameSync(box.root, `${box.root}-moved`)
-  await expect(repo.status(0)).rejects.toThrow(/folder/i)
+  await expect(repo.status(0)).rejects.toThrow(/no longer exists/)
   renameSync(`${box.root}-moved`, box.root)
 })
 
 describe('watching', () => {
+  // There only the git folder is watched, so an edit shows once it is staged.
+  const LINUX = process.platform === 'linux'
   const watch = async (path = box.root): Promise<{ seen: string[]; watcher: RepoWatcher }> => {
     const seen: string[] = []
     // Changes made just before arrive late.
@@ -81,13 +83,14 @@ describe('watching', () => {
     await pause(900)
     expect(seen).toEqual([])
     box.write('a.txt', 'two\n')
+    if (LINUX) box.git('add', 'a.txt')
     await vi.waitFor(() => expect(seen).toContain('files'), 4000)
     box.git('branch', 'new')
     await vi.waitFor(() => expect(seen).toContain('refs'), 4000)
     watcher.close()
   })
 
-  it('notices when a folder is no longer ignored', async () => {
+  it.skipIf(LINUX)('notices when a folder is no longer ignored', async () => {
     box.commit('ignore', { '.gitignore': 'build/\n', 'build/o.js': '' })
     const { seen, watcher } = await watch()
     box.write('build/o.js', '1')
@@ -108,12 +111,13 @@ describe('watching', () => {
     box.gitIn(linked, 'commit', '-q', '--allow-empty', '-m', 'x')
     await vi.waitFor(() => expect(seen).toContain('refs'), 4000)
     writeFileSync(join(linked, 'n.txt'), 'n')
+    if (LINUX) box.gitIn(linked, 'add', 'n.txt')
     await vi.waitFor(() => expect(seen).toContain('files'), 4000)
     watcher.close()
   })
 })
 
-describe('the login shell', () => {
+describe.skipIf(WINDOWS)('the login shell', () => {
   const start = async (script: string): Promise<{ environment: Environment; file: string }> => {
     const shell = join(box.dir, 'shell')
     writeFileSync(shell, `#!/bin/sh\n${script}\nexec /bin/sh -c "$2"\n`)

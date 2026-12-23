@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Journal } from '../../src/main/git/journal'
 import type { Repo } from '../../src/main/git/repo'
-import { Sandbox, diverge, load, nextUndo, outcome, rebaseWith, statusOf } from './helpers'
+import { Sandbox, WINDOWS, diverge, load, nextUndo, outcome, rebaseWith, statusOf } from './helpers'
 
 let box: Sandbox
 let repo: Repo
@@ -50,7 +50,8 @@ describe('undoing a hard reset', () => {
     expect(box.read('.env')).toBe('my secret\n')
   })
 
-  it('does not write through a symbolic link', async () => {
+  // Git for Windows writes links as plain files.
+  it.skipIf(WINDOWS)('does not write through a symbolic link', async () => {
     box.write('target.txt', 'target\n')
     symlinkSync('target.txt', join(box.root, 'link'))
     box.commit('link')
