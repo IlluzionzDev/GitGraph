@@ -1,10 +1,9 @@
 import { ArrowLeft } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { errorInfo } from '../lib/api'
-import { splitPath } from '../lib/format'
 import { setView } from '../store/navigate'
 import { useRepo, useRepoPath } from '../store/state'
-import { IconButton } from './bits'
+import { FileTitle, IconButton } from './bits'
 
 /** Loads what a view shows, again whenever `key` changes. */
 export function useLoaded<T>(load: () => Promise<T>, key: string): { value: T | null; error: string | null } {
@@ -30,12 +29,11 @@ export const useWorkingVersion = (rev: string | null): string =>
 /** The bar above blame and file history. */
 export function Head({ file, note }: { file: string; note: string }) {
   const path = useRepoPath()
-  const { dir, name } = splitPath(file)
   return (
     <div className="view-head">
       <IconButton label="Back to graph" command="diff.close" onClick={() => setView(path, { kind: 'graph' })}><ArrowLeft size={16} /></IconButton>
       <div className="view-title">
-        <span className="ellipsis"><span className="muted">{dir}</span>{name}</span>
+        <FileTitle path={file} />
         <span className="muted">{note}</span>
       </div>
     </div>

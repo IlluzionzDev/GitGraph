@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
-import { initials } from '../lib/format'
+import { initials, splitPath } from '../lib/format'
 import { formatKey } from '../lib/keys'
 import { commandKeys } from '../store/commands'
 import { tip } from './Tooltip'
@@ -12,6 +12,17 @@ interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   command?: string
   active?: boolean
   children: ReactNode
+}
+
+/** The path of a file, with the emphasis on its name. */
+export function FileTitle({ path }: { path: string }) {
+  const { dir, name } = splitPath(path)
+  return (
+    <span className="file-title" {...tip(path, { slow: true })}>
+      {dir && <span className="muted ellipsis">{dir}</span>}
+      <span className="ellipsis">{name}</span>
+    </span>
+  )
 }
 
 /** A button with only an icon. The label is its tooltip and accessible name. */

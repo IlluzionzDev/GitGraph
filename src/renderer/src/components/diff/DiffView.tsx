@@ -4,7 +4,7 @@ import { create } from 'zustand'
 import { buildPatch, parseDiff, type FileDiff, type LineKey } from '../../../../shared/diff'
 import type { DiffPayload, DiffSource } from '../../../../shared/types'
 import { errorInfo, git } from '../../lib/api'
-import { plural, shortSha, splitPath } from '../../lib/format'
+import { plural, shortSha } from '../../lib/format'
 import { firstLines, useHighlight } from '../../lib/highlight'
 import { discardHint } from '../../lib/hints'
 import { useDark } from '../../lib/theme'
@@ -13,7 +13,7 @@ import { commandKeys, registerDiffKey } from '../../store/commands'
 import { setView } from '../../store/navigate'
 import { getRepo, useApp, useRepo, useRepoPath } from '../../store/state'
 import { updateSettings } from '../../store/ui'
-import { Empty, IconButton } from '../bits'
+import { Empty, FileTitle, IconButton } from '../bits'
 import { tip } from '../Tooltip'
 import { DiffLines } from './DiffLines'
 import { ImageDiff } from './ImageDiff'
@@ -138,7 +138,6 @@ export function DiffView({ source, embedded }: { source: DiffSource; embedded?: 
     })
 
   const { additions, deletions } = useMemo(() => countLines(diff), [diff])
-  const { dir, name } = splitPath(source.path)
   const rev = source.kind === 'commit' ? source.sha : source.kind === 'range' ? source.to : null
 
   const body = (): ReactNode => {
@@ -184,7 +183,7 @@ export function DiffView({ source, embedded }: { source: DiffSource; embedded?: 
           </IconButton>
         )}
         <div className="view-title">
-          <span className="ellipsis" {...tip(source.path, { slow: true })}><span className="muted">{dir}</span>{name}</span>
+          <FileTitle path={source.path} />
           <span className="muted">{describe(source)}</span>
         </div>
         <span className="file-stat">

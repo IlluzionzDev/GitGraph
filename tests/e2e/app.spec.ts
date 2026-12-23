@@ -2,7 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { MOD, TestRepo, expect, menuItem, row, test } from './app'
+import { MOD, TestRepo, expect, file, menuItem, row, test } from './app'
 
 test('welcomes a new user', async ({ launch }) => {
   const { page } = await launch()
@@ -161,4 +161,28 @@ test('fetches in the background without asking for a password', async ({ repo, l
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.locator('.toast')).toHaveCount(0)
   server.close()
+})
+
+test('keeps names and buttons in reach in the smallest window', async ({ repo, launch }) => {
+  repo.commit('A message that should stay readable', { 'src/a/folder/a-fairly-long-name.txt': 'one\n' })
+  repo.write('src/a/folder/a-fairly-long-name.txt', 'two\n')
+  const { app, page } = await launch([repo.root])
+  await row(page, 'A message').waitFor()
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(900, 600))
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(900)
+
+  // The headings and the rows show the same columns, and leave room for the message.
+  await expect(page.locator('.graph-head .cell-author')).toBeHidden()
+  await expect(page.locator('.commit-row .cell-author').first()).toBeHidden()
+  expect((await page.locator('.graph-head .cell-message').boundingBox())!.width).toBeGreaterThan(120)
+  expect((await page.locator('.is-wip .cell-message > span').first().boundingBox())!.height).toBeLessThan(24)
+
+  await file(page, 'Unstaged files', 'a-fairly-long-name.txt').click()
+  await page.locator('.diff-row', { hasText: 'two' }).locator('.gutter').click()
+  await expect(page.getByRole('button', { name: 'Stage lines' })).toBeVisible()
+  const cut = await page.locator('.file-title > :last-child').evaluate((name) => name.scrollWidth - name.clientWidth)
+  expect(cut).toBe(0)
+  const pane = (await page.locator('.diff').boundingBox())!
+  const last = (await page.getByRole('button', { name: 'Blame' }).boundingBox())!
+  expect(last.x + last.width).toBeLessThanOrEqual(pane.x + pane.width)
 })

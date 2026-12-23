@@ -88,7 +88,7 @@ export function WipRow({ selected, dashed, graphWidth, refWidth }: { selected: b
       <div className="cell-refs" style={{ width: refWidth }} />
       <Lines row={row} width={graphWidth} node="wip" />
       <div className="cell-message">
-        <span>{operation ? `${operation.kind[0]!.toUpperCase()}${operation.kind.slice(1)} in progress` : 'Uncommitted changes'}</span>
+        <span className="ellipsis">{operation ? `${operation.kind[0]!.toUpperCase()}${operation.kind.slice(1)} in progress` : 'Uncommitted changes'}</span>
         {status.conflicts.length > 0 && (
           <span className="stat is-conflict" {...tip(`${plural(status.conflicts.length, 'file')} with conflicts`)}>
             <TriangleAlert size={12} /> {status.conflicts.length}
