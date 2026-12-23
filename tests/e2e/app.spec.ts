@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, symlinkSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -99,6 +99,25 @@ test('restores tabs, their order and the theme after a restart', async ({ dir, r
   await expect(page.getByRole('tab')).toHaveText(['project', 'second'])
   await expect(page.getByRole('tab', { name: 'second' })).toHaveAttribute('aria-selected', 'true')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+})
+
+test('restores a tab whose folder has another name now', async ({ dir, repo, launch }) => {
+  // There, all these tests run in such a folder: Windows gives it a second, short name.
+  test.skip(process.platform === 'win32')
+  repo.commit('first', { 'a.txt': 'a\n' })
+  const second = new TestRepo(dir, 'second')
+  second.commit('other')
+  const link = join(dir, 'moved')
+  symlinkSync(repo.root, link)
+  // The same repository twice becomes one tab.
+  const { page } = await launch([link, second.root, repo.root])
+  await expect(row(page, 'first')).toBeVisible()
+  await expect(page.getByRole('tab')).toHaveText(['project', 'second'])
+  await expect(page.getByRole('tab', { name: 'project' })).toHaveAttribute('aria-selected', 'true')
+  repo.commit('from a terminal')
+  await expect(row(page, 'from a terminal')).toBeVisible()
+  const saved = () => JSON.parse(readFileSync(join(dir, 'profile', 'settings.json'), 'utf8')) as { openTabs: string[]; activeTab: string }
+  await expect.poll(saved).toMatchObject({ openTabs: [repo.root, second.root], activeTab: repo.root })
 })
 
 test('blocks the interface from the network', async ({ launch }) => {

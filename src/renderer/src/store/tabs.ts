@@ -76,9 +76,28 @@ export async function restoreTabs({ openTabs, activeTab, recent }: Settings): Pr
   for (const path of openTabs) if (path !== active) await restoreTab(path)
 }
 
-async function restoreTab(path: string): Promise<void> {
+/**
+ * A folder can have another name than last time, for example when a link to it took its place. All
+ * calls use the one that git gives. When that repository has a tab already, the two become one.
+ */
+function renameTab(from: string, { path, name }: { path: string; name: string }): void {
+  setApp(({ tabs, repos: { [from]: old, ...repos }, active }) => ({
+    tabs: [...new Set(tabs.map((tab) => (tab === from ? path : tab)))],
+    repos: repos[path] || !old ? repos : { ...repos, [path]: { ...old, path, name } },
+    active: active === from ? path : active
+  }))
+  for (const handler of closing) handler(from)
+  saveTabs()
+}
+
+async function restoreTab(saved: string): Promise<void> {
+  let path = saved
   try {
-    noteRecent(await app.openRepo(path))
+    const opened = await app.openRepo(saved)
+    // It can have been closed in the meantime.
+    if (opened.path !== saved && getApp().repos[saved]) renameTab(saved, opened)
+    path = opened.path
+    noteRecent(opened)
     if (getApp().active === path) return await refresh(path)
     const { status } = await git(path).status(0)
     if (status) patchRepo(path, (repo) => (repo.versions ? {} : { status }))
