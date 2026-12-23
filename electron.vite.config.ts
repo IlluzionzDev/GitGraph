@@ -15,6 +15,7 @@ export default defineConfig({
     plugins: [react()],
     worker: { format: 'es' },
     build: {
+      minify: true,
       // The licences of the libraries that are bundled in, shipped with the app.
       license: { fileName: 'third-party-licenses.md' },
       rollupOptions: { input: resolve(import.meta.dirname, 'src/renderer/index.html') },

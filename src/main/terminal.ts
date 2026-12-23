@@ -1,6 +1,32 @@
 import { userInfo } from 'node:os'
 import { spawn, type IPty } from 'node-pty'
 
+/** A busy terminal sends thousands of small pieces. Collect them for about one frame. */
+const FRAME = 8
+
+/** Joins text that arrives in quick succession. The first piece after a pause is not held up. */
+class Batcher {
+  private waiting = ''
+  private timer: NodeJS.Timeout | null = null
+
+  constructor(private readonly send: (text: string) => void) {}
+
+  add(text: string): void {
+    this.waiting += text
+    if (this.timer) return
+    this.flush()
+    this.timer = setTimeout(() => {
+      this.timer = null
+      if (this.waiting) this.add('')
+    }, FRAME)
+  }
+
+  flush(): void {
+    if (this.waiting) this.send(this.waiting)
+    this.waiting = ''
+  }
+}
+
 export class Terminals {
   private readonly open = new Map<number, IPty>()
   /** Includes terminals that were closed but have not finished yet. */
@@ -29,8 +55,10 @@ export class Terminals {
     const id = this.nextId++
     this.open.set(id, pty)
     this.running.add(pty)
-    pty.onData((data) => this.onData(id, data))
+    const output = new Batcher((text) => this.onData(id, text))
+    pty.onData((text) => output.add(text))
     pty.onExit(() => {
+      output.flush()
       this.running.delete(pty)
       this.open.delete(id)
       this.onExit(id)

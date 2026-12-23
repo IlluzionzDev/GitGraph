@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Repo } from '../../src/main/git/repo'
-import { QUERY, Sandbox, outcome } from './helpers'
+import { Sandbox, load, outcome } from './helpers'
 
 let box: Sandbox
 let repo: Repo
@@ -23,14 +23,14 @@ describe('remotes', () => {
     box.commit('local')
     expect(await outcome(repo.push({ branch: 'main' }))).toBe('non-fast-forward')
     await repo.fetch(null)
-    const main = (await repo.snapshot(QUERY, null)).meta.refs.find((r) => r.name === 'main')!
+    const main = (await load(repo)).meta.refs.find((r) => r.name === 'main')!
     expect([main.ahead, main.behind, main.upstream]).toEqual([1, 1, 'origin/main'])
     expect(await outcome(repo.pull('ff-only'))).toBe('non-fast-forward')
     await repo.pull('rebase')
     expect(box.subjects()).toEqual(['local', 'from other', 'first'])
     await repo.push({ branch: 'main' })
     // Git compares reflog times to allow this, so it has to happen on the real clock, not the sandbox's.
-    await repo.commit({ message: 'rewritten', amend: true, noVerify: false })
+    await repo.commit({ message: 'rewritten', amend: box.sha('HEAD'), noVerify: false })
     await repo.push({ branch: 'main', force: true })
     expect(box.gitIn(origin, 'log', '-1', '--format=%s', 'main')).toBe('rewritten')
   })
@@ -48,7 +48,7 @@ describe('remotes', () => {
     const fetching = repo.fetchInBackground().then(() => (finished = true))
     box.write('a.txt', 'two\n')
     await repo.stageAll()
-    await repo.commit({ message: 'meanwhile', amend: false, noVerify: false })
+    await repo.commit({ message: 'meanwhile', amend: null, noVerify: false })
     expect(box.subjects()).toEqual(['meanwhile', 'first'])
     expect(finished).toBe(false)
     writeFileSync(answer, '')
@@ -63,13 +63,13 @@ describe('remotes', () => {
     box.gitIn(box.dir, 'clone', '-q', origin, other)
     box.gitIn(other, 'commit', '-q', '--allow-empty', '-m', 'from other')
     box.gitIn(other, 'push', '-q')
-    await repo.commit({ message: 'rewritten', amend: true, noVerify: false })
+    await repo.commit({ message: 'rewritten', amend: box.sha('HEAD'), noVerify: false })
     await repo.fetchInBackground()
     expect(box.subjects('origin/main')).toEqual(['from other', 'first'])
     await expect(repo.push({ branch: 'main', force: true })).rejects.toThrow('Pull them first')
     expect(box.gitIn(origin, 'log', '-1', '--format=%s', 'main')).toBe('from other')
     await repo.reset('origin/main', 'hard')
-    await repo.commit({ message: 'agreed rewrite', amend: true, noVerify: false })
+    await repo.commit({ message: 'agreed rewrite', amend: box.sha('HEAD'), noVerify: false })
     await repo.push({ branch: 'main', force: true })
     expect(box.gitIn(origin, 'log', '-1', '--format=%s', 'main')).toBe('agreed rewrite')
   })
@@ -87,6 +87,6 @@ describe('remotes', () => {
     await repo.fastForward('behind', 'main')
     expect(box.sha('behind')).toBe(box.sha('main'))
     await repo.editRemote('origin', 'upstream', origin)
-    expect((await repo.snapshot(QUERY, null)).meta.remotes).toEqual([{ name: 'upstream', fetchUrl: origin, pushUrl: origin }])
+    expect((await load(repo)).meta.remotes).toEqual([{ name: 'upstream', fetchUrl: origin, pushUrl: origin }])
   })
 })

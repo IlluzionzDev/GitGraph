@@ -1,4 +1,4 @@
-import { ChevronDown, Minus, Plus, TriangleAlert, Undo2 } from 'lucide-react'
+import { Minus, Plus, TriangleAlert, Undo2 } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
 import type { ConflictCode, FileChange } from '../../../shared/types'
 import { plural } from '../lib/format'
@@ -6,10 +6,11 @@ import { discardHint } from '../lib/hints'
 import * as actions from '../store/actions'
 import { commandKeys, openWorkingFile, registerFileStepper, runCommand } from '../store/commands'
 import { fileMenu } from '../store/menus'
-import { setView } from '../store/repos'
-import { patchRepo, useApp, useRepo, useRepoPath, type Draft } from '../store/state'
-import { openMenu, openMenuBelow } from '../store/ui'
+import { setView } from '../store/navigate'
+import { useApp, useRepo, useRepoPath } from '../store/state'
+import { openMenu } from '../store/ui'
 import { IconButton } from './bits'
+import { CommitForm } from './CommitForm'
 import { FileList, TreeToggle, displayOrder } from './FileList'
 import { tip } from './Tooltip'
 
@@ -51,110 +52,6 @@ function Conflicts() {
   )
 }
 
-function CommitForm() {
-  const path = useRepoPath()
-  const draft = useRepo((r) => r.draft)
-  const staged = useRepo((r) => r.status.staged.length)
-  const unstaged = useRepo((r) => r.status.unstaged.length)
-  const conflicts = useRepo((r) => r.status.conflicts.length)
-  const operation = useRepo((r) => r.meta.operation)
-  const hasHead = useRepo((r) => r.meta.head.sha !== null)
-  const branch = useRepo((r) => r.meta.head.branch)
-  const busy = useRepo((r) => r.busy !== null)
-  /** The remote branch that already has the last commit, if any. */
-  const pushed = useRepo((r) => {
-    const current = r.meta.refs.find((ref) => ref.kind === 'local' && ref.name === r.meta.head.branch)
-    return current?.upstream && !current.upstreamGone && current.ahead === 0 ? current.upstream : null
-  })
-  const edit = (patch: Partial<Draft>): void => patchRepo(path, (repo) => ({ draft: { ...repo.draft, ...patch } }))
-
-  // Start from the message git prepared for a merge, pick or revert.
-  const prepared = operation && operation.kind !== 'rebase' ? operation.message : undefined
-  useEffect(() => {
-    if (!prepared) return
-    patchRepo(path, (repo) => {
-      if (repo.draft.summary || repo.draft.body) return {}
-      const [summary = '', ...body] = prepared.split('\n')
-      return { draft: { ...repo.draft, summary, body: body.join('\n').trim() } }
-    })
-  }, [prepared, path])
-
-  if (operation) {
-    const editable = operation.kind === 'merge'
-    return (
-      <form className="commit-form" onSubmit={(e) => { e.preventDefault(); void actions.continueOperation(path) }}>
-        {editable && (
-          <>
-            <input data-commit-summary value={draft.summary} placeholder="Merge message" aria-label="Merge message" onChange={(e) => edit({ summary: e.target.value })} />
-            <textarea value={draft.body} rows={3} placeholder="Description" aria-label="Description" onChange={(e) => edit({ body: e.target.value })} />
-          </>
-        )}
-        <button type="submit" className="button is-primary is-wide" disabled={busy || conflicts > 0}>
-          {conflicts > 0 ? `Resolve ${plural(conflicts, 'file')} to continue` : editable ? 'Commit merge' : `Continue ${operation.kind}`}
-        </button>
-      </form>
-    )
-  }
-
-  const length = draft.summary.length
-  const ready = draft.summary.trim() !== '' && (staged > 0 || draft.amend)
-  const label = draft.amend ? 'Amend last commit' : staged > 0 ? `Commit ${plural(staged, 'file')}` : 'Commit'
-  const amendHint = !hasHead
-    ? 'There is no commit to change yet.'
-    : `Replaces your last commit, to fix its message or add the staged changes.${pushed ? ` It is already on ${pushed}, so you will have to force push afterwards.` : ''}`
-  const commitHint = !draft.summary.trim()
-    ? 'Write a summary first.'
-    : !ready
-      ? 'Stage at least one file first.'
-      : draft.amend
-        ? amendHint
-        : `Saves the staged changes on ${branch ?? 'a detached HEAD'}.`
-  return (
-    <form className="commit-form" onSubmit={(e) => { e.preventDefault(); void actions.commitStaged(path) }}>
-      <div className="summary-field">
-        <input
-          data-commit-summary
-          value={draft.summary}
-          placeholder="Commit summary"
-          aria-label="Commit summary"
-          onChange={(e) => edit({ summary: e.target.value })}
-        />
-        <span className={`summary-count ${length > 72 ? 'is-over' : ''}`} {...tip(length > 72 ? `${length - 72} over` : `${72 - length} characters left`, { text: 'A summary of up to 72 characters is easy to read in logs.' })}>{72 - length}</span>
-      </div>
-      <textarea value={draft.body} rows={4} placeholder="Description" aria-label="Description" onChange={(e) => edit({ body: e.target.value })} />
-      <div className="commit-options">
-        <label className="check" {...tip('Amend last commit', { text: amendHint })}>
-          <input type="checkbox" checked={draft.amend} disabled={!hasHead} onChange={(e) => void actions.setAmend(path, e.target.checked)} />
-          Amend last commit
-        </label>
-        <label className="check" {...tip('Skip hooks', { text: 'Commits without the checks this repository runs first (its pre-commit and commit-msg hooks).' })}>
-          <input type="checkbox" checked={draft.noVerify} onChange={(e) => edit({ noVerify: e.target.checked })} />
-          Skip hooks
-        </label>
-      </div>
-      <div className="button-pair">
-        <button type="submit" className="button is-primary is-wide" disabled={busy || !ready} {...tip(label, { text: commitHint, keys: commandKeys('commit.run') })}>
-          {label}
-        </button>
-        <button
-          type="button"
-          className="button is-primary button-caret"
-          aria-label="More ways to commit"
-          {...tip('More ways to commit', { text: 'Commit and push in one go, or stage everything first.' })}
-          onClick={(e) =>
-            openMenuBelow(e.currentTarget, [
-              { label: 'Commit and push', keys: 'mod+alt+enter', disabled: !ready, run: () => runCommand('commit.push') },
-              { label: 'Stage everything and commit', keys: 'mod+shift+enter', disabled: !draft.summary.trim() || staged + unstaged === 0, run: () => runCommand('commit.all') }
-            ])
-          }
-        >
-          <ChevronDown size={14} />
-        </button>
-      </div>
-    </form>
-  )
-}
-
 type Side = 'staged' | 'unstaged'
 
 const these = (files: FileChange[]): string => (files.length === 1 ? 'this file' : `the ${files.length} selected files`)
@@ -186,7 +83,11 @@ export function StagingPanel() {
     [order, openPath, openSide, path]
   )
 
-  const total = staged.length + unstaged.length + conflicts.length
+  // A file that is partly staged is in both lists.
+  const total = useMemo(
+    () => new Set([...staged, ...unstaged, ...conflicts].map((file) => file.path)).size,
+    [staged, unstaged, conflicts]
+  )
   const list = (side: Side, files: FileChange[]) => (
     <FileList
       label={side === 'staged' ? 'Staged files' : 'Unstaged files'}

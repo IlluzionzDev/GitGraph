@@ -1,6 +1,6 @@
 import { Download, FolderGit2, FolderOpen, FolderPlus, X } from 'lucide-react'
 import { browseForRepo, cloneRepo, initRepo } from '../store/actions'
-import { openRepo } from '../store/repos'
+import { openRepo } from '../store/tabs'
 import { useApp } from '../store/state'
 import { updateSettings } from '../store/ui'
 import { IconButton, Kbd } from './bits'

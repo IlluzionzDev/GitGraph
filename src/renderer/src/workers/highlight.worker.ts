@@ -66,17 +66,17 @@ function languageFor(path: string): string | null {
   return EXTENSIONS[extension] ?? languages.get(extension) ?? null
 }
 
-let highlighter: Promise<HighlighterCore> | null = null
+const highlighter: Promise<HighlighterCore> = createHighlighterCore({
+  themes: [bundledThemes[THEMES.dark], bundledThemes[THEMES.light]],
+  langs: [],
+  engine: createJavaScriptRegexEngine({ forgiving: true })
+})
 
 async function highlight({ id, text, path, dark }: HighlightRequest): Promise<HighlightResponse> {
   const none: HighlightResponse = { id, lines: null, colors: [] }
   const lang = languageFor(path)
   if (!lang || text.length > 600_000) return none
-  highlighter ??= createHighlighterCore({
-    themes: [bundledThemes[THEMES.dark], bundledThemes[THEMES.light]],
-    langs: [],
-    engine: createJavaScriptRegexEngine({ forgiving: true })
-  })
+  prepared.add(lang)
   const shiki = await highlighter
   await shiki.loadLanguage(bundledLanguages[lang as keyof typeof bundledLanguages])
   const { tokens } = shiki.codeToTokens(text.replace(/\r\n/g, '\n'), {
@@ -105,10 +105,78 @@ async function highlight({ id, text, path, dark }: HighlightRequest): Promise<Hi
   return { id, lines, colors }
 }
 
-self.onmessage = async (event: MessageEvent<HighlightRequest>) => {
-  try {
-    self.postMessage(await highlight(event.data))
-  } catch {
-    self.postMessage({ id: event.data.id, lines: null, colors: [] } satisfies HighlightResponse)
+/** Uses a bit of everything, so that most of a language's patterns are ready for the first real file. */
+const SAMPLE = `import { a } from 'b'
+// note
+/* note */
+export class A<T> extends B { private c: string = "d"; get e() { return this.f(1.5, [2], { g: true }) } }
+export async function h(i: number, ...j: K[]): Promise<void> {
+  const l = (m) => \`n \${m}\`
+  if (i === 0 && !j) { for (const o of j) { await p(o) } } else throw new Error('q')
+}
+const q = ({ r }: S) => <div className="t" onClick={() => u(r)}>{r && <V w={1} />} x</div>
+interface R { s?: string; t(): void }
+type U = keyof V | null
+def w(x, y=None):
+    return x
+# note
+key: value
+.z { color: #fff; margin: 0 }
+`
+/** The languages worth preparing for one list of files. */
+const PREPARE_LIMIT = 2
+const prepared = new Set<string>()
+
+/** The most common languages in a list of files that have not been used yet. */
+function languagesToPrepare(paths: string[]): string[] {
+  const counts = new Map<string, number>()
+  for (const path of paths) {
+    const lang = languageFor(path)
+    if (lang) counts.set(lang, (counts.get(lang) ?? 0) + 1)
   }
+  const common = [...counts].toSorted((a, b) => b[1] - a[1]).slice(0, PREPARE_LIMIT)
+  return common.map(([lang]) => lang).filter((lang) => !prepared.has(lang))
+}
+
+async function prepare(lang: string): Promise<void> {
+  if (prepared.has(lang)) return
+  prepared.add(lang)
+  const shiki = await highlighter
+  await shiki.loadLanguage(bundledLanguages[lang as keyof typeof bundledLanguages])
+  shiki.codeToTokens(SAMPLE, { lang, theme: THEMES.dark })
+}
+
+const queue: HighlightRequest[] = []
+/** Languages to get ready once there is nothing else to do. */
+let upcoming: string[] = []
+let working = false
+
+async function work(): Promise<void> {
+  if (working) return
+  working = true
+  while (queue.length > 0 || upcoming.length > 0) {
+    const next = queue.shift()
+    if (next) {
+      const result = await highlight(next).catch((): HighlightResponse => ({ id: next.id, lines: null, colors: [] }))
+      self.postMessage(result)
+    } else await prepare(upcoming.shift()!).catch(() => {})
+    // Let messages in, which may cancel files that are still waiting.
+    await new Promise((resolve) => setTimeout(resolve))
+  }
+  working = false
+}
+
+self.onmessage = ({ data }: MessageEvent<HighlightRequest | { cancel: number } | { prepare: string[] }>) => {
+  if ('prepare' in data) {
+    upcoming = languagesToPrepare(data.prepare)
+    void work()
+    return
+  }
+  if ('cancel' in data) {
+    const position = queue.findIndex(({ id }) => id === data.cancel)
+    if (position !== -1) queue.splice(position, 1)
+    return
+  }
+  queue.push(data)
+  void work()
 }

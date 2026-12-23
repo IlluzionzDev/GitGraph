@@ -15,12 +15,13 @@ import {
   X
 } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { currentBranch } from '../lib/branches'
 import { shortSha } from '../lib/format'
 import { fetchHint, pullHint, pushHint, trackingHint } from '../lib/hints'
 import { checkoutRef } from '../store/actions'
 import { commandKeys, runCommand } from '../store/commands'
 import { pullMenu } from '../store/menus'
-import { search, stepSearch } from '../store/repos'
+import { search, stepSearch } from '../store/navigate'
 import { isDirty, useApp, useRepo, useRepoPath, type MenuItem } from '../store/state'
 import { openMenuBelow } from '../store/ui'
 import { IconButton } from './bits'
@@ -111,7 +112,7 @@ export function Toolbar() {
   const terminal = useApp((s) => s.bottom === 'terminal')
   const { autoFetchMinutes, pullMode } = useApp((s) => s.settings)
   const { head, refs, stashes, undo, redo } = meta
-  const current = refs.find((r) => r.kind === 'local' && r.name === head.branch)
+  const current = currentBranch(meta)
 
   const branchItems = (): MenuItem[] =>
     refs
@@ -142,8 +143,8 @@ export function Toolbar() {
         <ChevronDown size={14} />
       </button>
       <div className="tools">
-        <Tool command="repo.undo" label="Undo" hint={undo ? `Takes back your last action: ${undo}` : 'Nothing to undo yet. Commits, merges, resets, branch changes and discards made here can be taken back.'} disabled={!undo} icon={<Undo2 size={17} />} />
-        <Tool command="repo.redo" label="Redo" hint={redo ? `Does this again: ${redo}` : 'Nothing to redo. You can use this after an undo.'} disabled={!redo} icon={<Redo2 size={17} />} />
+        <Tool command="repo.undo" label="Undo" hint={undo ? `Takes back your last action: ${undo.label}` : 'Nothing to undo yet. Commits, merges, resets, branch changes and discards made here can be taken back.'} disabled={!undo} icon={<Undo2 size={17} />} />
+        <Tool command="repo.redo" label="Redo" hint={redo ? `Does this again: ${redo.label}` : 'Nothing to redo. You can use this after an undo.'} disabled={!redo} icon={<Redo2 size={17} />} />
         <span className="tool-gap" />
         <Tool command="repo.fetch" label="Fetch" hint={fetchHint(meta, autoFetchMinutes)} icon={<RefreshCw size={16} />} />
         <span className="tool-pair">

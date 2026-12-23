@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Repo } from '../../src/main/git/repo'
 import { parseConflicts } from '../../src/shared/conflict'
-import { Sandbox, diverge, operation, outcome } from './helpers'
+import { Sandbox, diverge, operation, outcome, statusOf } from './helpers'
 
 let box: Sandbox
 let repo: Repo
@@ -36,7 +36,7 @@ describe('merge and conflicts', () => {
     const conflict = await repo.conflict('a.txt')
     expect(parseConflicts(conflict.merged)[0]).toMatchObject({ ours: ['main'], base: ['one'], theirs: ['feature'] })
     await repo.resolve('a.txt', { kind: 'content', text: 'both\n' })
-    expect((await repo.status()).conflicts).toEqual([])
+    expect((await statusOf(repo)).conflicts).toEqual([])
     await repo.continueOperation('merged by hand')
     expect(box.subjects()[0]).toBe('merged by hand')
     expect(await operation(repo)).toBeNull()
@@ -52,7 +52,7 @@ describe('merge and conflicts', () => {
     box.git('checkout', '-q', 'main')
     box.commit('edit', { 'a.txt': 'edited\n' })
     expect(await outcome(repo.merge('feature', 'main', 'default'))).toBe('conflict')
-    expect((await repo.status()).conflicts).toEqual([{ path: 'a.txt', code: 'UD' }])
+    expect((await statusOf(repo)).conflicts).toEqual([{ path: 'a.txt', code: 'UD' }])
     await repo.resolve('a.txt', { kind: 'side', side: 'theirs' })
     expect(box.exists('a.txt')).toBe(false)
     await repo.abortOperation()
@@ -77,14 +77,14 @@ describe('rebase, cherry-pick, revert and reset', () => {
   it('reorders, rewords, squashes and drops in an interactive rebase', async () => {
     const shas = ['b', 'c', 'd', 'e'].map((name) => box.commit(`add ${name}`, { [`${name}.txt`]: name }))
     const tip = box.sha('HEAD')
-    const { commits, merges } = await repo.rebaseCandidates(first)
+    const { commits, merges, tip: start } = await repo.rebaseCandidates(first)
     expect([commits.map((c) => c.subject), merges]).toEqual([['add b', 'add c', 'add d', 'add e'], 0])
     await repo.rebaseInteractive(first, [
       { sha: shas[1]!, action: 'reword', message: "it's c\n\nwith a body" },
       { sha: shas[0]!, action: 'pick' },
       { sha: shas[2]!, action: 'squash', message: 'b and d' },
       { sha: shas[3]!, action: 'drop' }
-    ])
+    ], start)
     expect(box.subjects()).toEqual(['b and d', "it's c", 'first'])
     expect(box.git('log', '-1', '--format=%b', 'HEAD~1')).toBe('with a body')
     expect([box.exists('d.txt'), box.exists('e.txt')]).toEqual([true, false])
@@ -120,7 +120,7 @@ describe('rebase, cherry-pick, revert and reset', () => {
   it('refuses to undo after the repository moved', async () => {
     box.write('a.txt', 'two\n')
     await repo.stageAll()
-    await repo.commit({ message: 'second', amend: false, noVerify: false })
+    await repo.commit({ message: 'second', amend: null, noVerify: false })
     box.commit('made in a terminal')
     await expect(repo.undo()).rejects.toThrow(/has changed since/)
   })

@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { GitError, configureGit } from '../../src/main/git/exec'
-import { resolveRepo } from '../../src/main/git/reads'
+import { resolveRepo } from '../../src/main/git/paths'
 import { Repo } from '../../src/main/git/repo'
+import type { Commit, LogQuery, OperationState, RebaseStep, RepoMeta, WorkingStatus } from '../../src/shared/types'
 
 const env = {
   ...process.env,
@@ -85,6 +86,15 @@ export class Sandbox {
     })
   }
 
+  hook(name: string, script: string): void {
+    this.write(`.git/hooks/${name}`, `#!/bin/sh\n${script}\n`)
+    chmodSync(join(this.root, '.git/hooks', name), 0o755)
+  }
+
+  branch(): string {
+    return this.git('branch', '--show-current')
+  }
+
   /** Creates a bare remote called origin and pushes main to it. */
   addOrigin(): string {
     const origin = join(this.dir, 'origin.git')
@@ -114,7 +124,26 @@ export async function outcome(work: Promise<unknown>): Promise<string> {
   }
 }
 
-export const operation = async (repo: Repo) => (await repo.snapshot(QUERY, null)).meta.operation
+/** Reads everything about a repository, like a tab that has just been opened. */
+export async function load(repo: Repo, query: LogQuery = QUERY): Promise<{ meta: RepoMeta; status: WorkingStatus; commits: Commit[]; hasMore: boolean }> {
+  const { meta, status, history } = await repo.snapshot(query, null)
+  if (history?.kind !== 'replace') throw new Error('Expected the whole history')
+  return { meta: meta!, status: status!, commits: history.commits, hasMore: history.hasMore }
+}
+
+export const statusOf = async (repo: Repo): Promise<WorkingStatus> => (await repo.status(0)).status!
+
+export const operation = async (repo: Repo): Promise<OperationState | null> => (await load(repo)).meta.operation
+
+/** The step that Undo would take back. */
+export const nextUndo = async (repo: Repo): Promise<string | undefined> => (await load(repo)).meta.undo?.label
+
+/** Rebases onto a commit with a plan made just now. */
+export async function rebaseWith(repo: Repo, base: string, steps: RebaseStep[]): Promise<void> {
+  await repo.rebaseInteractive(base, steps, (await repo.rebaseCandidates(base)).tip)
+}
+
+export const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** main and feature both change a.txt. */
 export function diverge(box: Sandbox): void {

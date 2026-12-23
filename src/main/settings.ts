@@ -2,8 +2,12 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DEFAULT_SETTINGS, type Settings } from '../shared/types'
 
+/** Dragging a panel changes a setting many times a second, so wait for a pause before writing. */
+const DELAY = 300
+
 export class SettingsStore {
   private value: Settings
+  private timer: NodeJS.Timeout | null = null
 
   constructor(private readonly file: string) {
     let saved: Partial<Settings> = {}
@@ -19,14 +23,26 @@ export class SettingsStore {
     return this.value
   }
 
-  update(patch: Partial<Settings>): Settings {
+  update(patch: Partial<Settings>): void {
     this.value = merge(this.value, patch)
-    mkdirSync(dirname(this.file), { recursive: true })
-    // Write then rename, so a crash cannot leave a half-written file.
-    const temporary = `${this.file}.tmp`
-    writeFileSync(temporary, JSON.stringify(this.value, null, 2))
-    renameSync(temporary, this.file)
-    return this.value
+    this.timer ??= setTimeout(() => this.save(), DELAY)
+  }
+
+  /** Writes changes that are still waiting. Call this before the app quits. */
+  save(): void {
+    if (!this.timer) return
+    clearTimeout(this.timer)
+    this.timer = null
+    try {
+      mkdirSync(dirname(this.file), { recursive: true })
+      // Write then rename, so a crash cannot leave a half-written file.
+      const temporary = `${this.file}.tmp`
+      writeFileSync(temporary, JSON.stringify(this.value, null, 2))
+      renameSync(temporary, this.file)
+    } catch (error) {
+      // The app works without it. They are only forgotten when it closes.
+      console.error('The settings could not be saved.', error)
+    }
   }
 }
 

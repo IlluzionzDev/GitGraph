@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import type { ActivityEntry, GitErrorCode, GitErrorInfo } from '../../shared/types'
 
 export class GitError extends Error {
@@ -24,16 +25,24 @@ export interface RunOptions {
   maxBytes?: number
 }
 
-export interface RunResult {
-  stdout: string
-  buffer: Buffer
-  stderr: string
-  code: number
-  truncated: boolean
+export class RunResult {
+  private text: string | null = null
+
+  constructor(
+    readonly buffer: Buffer,
+    readonly stderr: string,
+    readonly code: number,
+    readonly truncated: boolean
+  ) {}
+
+  /** The output as text. File contents are often used as bytes only, so this waits until it is asked for. */
+  get stdout(): string {
+    return (this.text ??= this.buffer.toString('utf8'))
+  }
 }
 
 const config = {
-  binary: 'git',
+  binary: (): string => 'git',
   baseEnv: { ...process.env } as Record<string, string | undefined>,
   promptEnv: {} as Record<string, string>,
   onActivity: (_entry: ActivityEntry): void => {}
@@ -60,19 +69,30 @@ function buildEnv(args: string[], options: RunOptions): NodeJS.ProcessEnv {
   env.GIT_TERMINAL_PROMPT = '0'
   env.GIT_EDITOR = 'true'
   env.GIT_SEQUENCE_EDITOR = 'true'
-  if (!options.globs && args.some((arg) => arg === '--' || arg.startsWith('--pathspec-from-file'))) {
-    env.GIT_LITERAL_PATHSPECS = '1'
-  }
+  if (!options.globs && hasPatterns(args, options.input)) env.GIT_LITERAL_PATHSPECS = '1'
   if (!options.write) env.GIT_OPTIONAL_LOCKS = '0'
   return { ...env, ...options.env }
 }
 
+/**
+ * Whether git would read a path as a pattern. Hooks see the variable that turns this off, and may
+ * use patterns themselves, so it is only set when a path needs it.
+ */
+function hasPatterns(args: string[], input: RunOptions['input']): boolean {
+  const separator = args.indexOf('--')
+  const paths = separator === -1 ? [] : args.slice(separator + 1)
+  if (typeof input === 'string' && args.some((arg) => arg.startsWith('--pathspec-from-file'))) paths.push(...input.split('\0'))
+  return paths.some((path) => /^:|[*?[\\]/.test(path))
+}
+
+/** How long a finished command may leave its output open before it is cut off. */
+const LINGER = 200
 let activityId = 0
 
 export function runGit(args: string[], options: RunOptions): Promise<RunResult> {
   return new Promise((resolve, reject) => {
     const startedAt = Date.now()
-    const child = spawn(config.binary, [...FLAGS, ...args], {
+    const child = spawn(config.binary(), [...FLAGS, ...args], {
       cwd: options.cwd,
       env: buildEnv(args, options),
       signal: options.signal,
@@ -109,7 +129,9 @@ export function runGit(args: string[], options: RunOptions): Promise<RunResult> 
 
     child.on('error', (error: NodeJS.ErrnoException) => {
       if (error.name === 'AbortError') fail({ message: 'Cancelled', stderr: '', code: 'cancelled' }, -1)
-      else if (error.code === 'ENOENT') {
+      else if (error.code === 'ENOENT' && !existsSync(options.cwd)) {
+        fail({ message: `${options.cwd} no longer exists`, stderr: '', code: 'not-a-repo' }, -1)
+      } else if (error.code === 'ENOENT') {
         fail(
           { message: 'Git was not found. Install Git, then restart GitGraph.', stderr: '', code: 'git-missing' },
           -1
@@ -138,20 +160,37 @@ export function runGit(args: string[], options: RunOptions): Promise<RunResult> 
     child.stdin.on('error', () => {})
     child.stdin.end(options.input ?? '')
 
-    child.on('close', (exit) => {
+    const finish = (exit: number | null): void => {
       if (settled) return
       const code = exit ?? (truncated ? 0 : -1)
-      const buffer = Buffer.concat(out)
-      const stderr = Buffer.concat(err).toString('utf8')
-      const stdout = buffer.toString('utf8')
+      const result = new RunResult(Buffer.concat(out), Buffer.concat(err).toString('utf8'), code, truncated)
       if (truncated || (options.okCodes ?? [0]).includes(code)) {
         settled = true
-        log(code, [stdout, stderr].filter(Boolean).join('\n'))
-        resolve({ stdout, buffer, stderr, code, truncated })
+        if (options.write) log(code, [result.stdout, result.stderr].filter(Boolean).join('\n'))
+        resolve(result)
         return
       }
-      const text = [stderr, stdout].map((t) => t.trim()).filter(Boolean).join('\n')
+      const text = [result.stderr, result.stdout].map((t) => t.trim()).filter(Boolean).join('\n')
       fail({ message: summarise(text, code), stderr: text, code: classify(text) }, code)
+    }
+    child.on('close', finish)
+    if (!options.write) return
+    // A hook can start a program that keeps running and holds on to the output. Do not wait for it.
+    child.on('exit', (exit) => {
+      let seen = -1
+      const check = (): void => {
+        if (settled) return
+        const now = out.length + err.length
+        if (now !== seen) {
+          seen = now
+          setTimeout(() => setImmediate(check), LINGER)
+          return
+        }
+        child.stdout.destroy()
+        child.stderr.destroy()
+        finish(exit)
+      }
+      check()
     })
   })
 }
@@ -162,7 +201,8 @@ function quoteArg(arg: string): string {
 }
 
 export function classify(text: string): GitErrorCode {
-  if (/CONFLICT|fix conflicts|could not apply|needs merge|unmerged files|Resolve all conflicts/i.test(text))
+  // Messages also quote file and branch names, so match how git starts them.
+  if (/^(?:CONFLICT \(|error: could not apply |.*: needs merge$|.*fix conflicts and |.*you have unmerged files|.*Resolve all conflicts )/im.test(text))
     return 'conflict'
   if (/\[rejected\]|non-fast-forward|fetch first|stale info|Not possible to fast-forward|divergent branches/i.test(text))
     return 'non-fast-forward'
@@ -202,10 +242,13 @@ function summarise(text: string, code: number): string {
   return message || `Git exited with code ${code}`
 }
 
+/** An error of our own, in the same shape as those that come from git. */
+export function gitError(message: string, code: GitErrorCode = 'unknown'): GitError {
+  return new GitError({ message, stderr: '', command: '', code })
+}
+
 /** Rejects ref names that git would read as an option. */
 export function safeRef(ref: string): string {
-  if (!ref || ref.startsWith('-') || /[\0\n]/.test(ref)) {
-    throw new GitError({ message: `"${ref}" is not a valid name`, stderr: '', command: '', code: 'unknown' })
-  }
+  if (!ref || ref.startsWith('-') || /[\0\n]/.test(ref)) throw gitError(`"${ref}" is not a valid name`)
   return ref
 }

@@ -1,7 +1,8 @@
 import { ChevronRight, Folder, FolderTree, List } from 'lucide-react'
-import { useMemo, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import type { FileChange } from '../../../shared/types'
 import { splitPath } from '../lib/format'
+import { prepareHighlight } from '../lib/highlight'
 import { useRowWindow } from '../lib/useRowWindow'
 import { runCommand } from '../store/commands'
 import { useApp } from '../store/state'
@@ -112,6 +113,14 @@ export function FileList<T extends FileChange>({ label, files, openPath, onOpen,
   const [closed, setClosed] = useState<ReadonlySet<string>>(NONE)
   const [picked, setPicked] = useState<ReadonlySet<string>>(NONE)
   const [anchor, setAnchor] = useState<string | null>(null)
+  const [seen, setSeen] = useState(files)
+  useEffect(() => prepareHighlight(files), [files])
+  if (seen !== files) {
+    setSeen(files)
+    // Files that have left the list should not come back selected.
+    const left = files.filter((file) => picked.has(file.path)).map((file) => file.path)
+    if (left.length !== picked.size) setPicked(new Set(left))
+  }
   const rows = useMemo<Row<T>[]>(
     () => (tree ? treeRows(files, closed) : files.map((file) => ({ kind: 'file', file, depth: 0 }))),
     [files, tree, closed]

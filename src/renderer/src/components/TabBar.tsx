@@ -1,8 +1,9 @@
 import { Command, FolderGit2, Plus, Settings, X } from 'lucide-react'
 import { useState } from 'react'
-import { activateTab, closeTab, moveTab } from '../store/repos'
+import { formatKey, isMac } from '../lib/keys'
 import { commandKeys, runCommand } from '../store/commands'
 import { isDirty, setApp, useApp } from '../store/state'
+import { activateTab, closeTab, moveTab } from '../store/tabs'
 import { IconButton } from './bits'
 import { tip } from './Tooltip'
 
@@ -45,9 +46,8 @@ function Tab({ path }: { path: string }) {
 export function TabBar() {
   const tabs = useApp((s) => s.tabs)
   const showNew = useApp((s) => s.active === null)
-  const mac = useApp((s) => s.info?.platform === 'darwin')
   return (
-    <header className={`tabbar ${mac ? 'is-mac' : ''}`}>
+    <header className={`tabbar ${isMac ? 'is-mac' : ''}`}>
       <div className="tabs" role="tablist" aria-label="Open repositories">
         {tabs.map((path) => (
           <Tab key={path} path={path} />
@@ -64,7 +64,7 @@ export function TabBar() {
       <button type="button" className="palette-button" {...tip('Command palette', { text: 'Type a few letters to find any action, branch or recent repository.', keys: commandKeys('app.palette') })} onClick={() => runCommand('app.palette')}>
         <Command size={13} />
         <span>Run a command</span>
-        <kbd>{mac ? '⌘P' : 'Ctrl+P'}</kbd>
+        <kbd>{formatKey('mod+p')}</kbd>
       </button>
       <IconButton label="Settings" hint="Theme, pulling, background fetching, diffs and your editor." command="app.settings" onClick={() => setApp({ overlay: 'settings' })}>
         <Settings size={16} />

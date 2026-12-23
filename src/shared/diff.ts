@@ -155,7 +155,7 @@ export function buildPatch(
   let everythingSelected = true
 
   diff.hunks.forEach((hunk, h) => {
-    const out: string[] = []
+    const out: PatchLine[] = []
     let oldCount = 0
     let newCount = 0
     let changed = false
@@ -175,8 +175,7 @@ export function buildPatch(
       }
       if (marker !== '+') oldCount++
       if (marker !== '-') newCount++
-      out.push(marker + line.text)
-      if (line.noNewline) out.push('\\ No newline at end of file')
+      out.push({ marker, text: line.text, noNewline: line.noNewline === true })
     })
 
     if (!changed) return
@@ -194,7 +193,7 @@ export function buildPatch(
       newStart = newCount === 0 ? firstNew - 1 : firstNew
     }
     delta += newCount - oldCount
-    body.push(`@@ -${Math.max(0, oldStart)},${oldCount} +${Math.max(0, newStart)},${newCount} @@`, ...out)
+    body.push(`@@ -${Math.max(0, oldStart)},${oldCount} +${Math.max(0, newStart)},${newCount} @@`, ...writeLines(out))
   })
 
   if (body.length === 0) return null
@@ -202,7 +201,7 @@ export function buildPatch(
   // A partial patch of a new or deleted file is an edit of that file, except when it creates the
   // file in the index (staging part of an untracked file).
   const creates = diff.isNew && (!reverse || everythingSelected)
-  const deletes = diff.isDeleted && everythingSelected
+  const deletes = diff.isDeleted && (reverse || everythingSelected)
   const a = quotePath(`a/${path}`)
   const b = quotePath(`b/${path}`)
   const header = [`diff --git ${a} ${b}`]
@@ -216,6 +215,26 @@ export function buildPatch(
   }
 
   return [...header, ...body, ''].join('\n')
+}
+
+interface PatchLine {
+  marker: ' ' | '+' | '-'
+  text: string
+  noNewline: boolean
+}
+
+const NO_NEWLINE = '\\ No newline at end of file'
+
+function writeLines(lines: PatchLine[]): string[] {
+  const lastOf = (side: '-' | '+'): number => lines.findLastIndex(({ marker }) => marker !== (side === '-' ? '+' : '-'))
+  const [lastOld, lastNew] = [lastOf('-'), lastOf('+')]
+  return lines.flatMap(({ marker, text, noNewline }, i) => {
+    if (!noNewline) return [marker + text]
+    // Lines that were left out can put others after the end of the file, which then needs a line break.
+    if (marker === ' ' && i === lastOld && i !== lastNew) return [`-${text}`, NO_NEWLINE, `+${text}`]
+    if (marker === ' ' && i === lastNew && i !== lastOld) return [`-${text}`, `+${text}`, NO_NEWLINE]
+    return i === (marker === '-' ? lastOld : lastNew) ? [marker + text, NO_NEWLINE] : [marker + text]
+  })
 }
 
 function quotePath(path: string): string {

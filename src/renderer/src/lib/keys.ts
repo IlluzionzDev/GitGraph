@@ -3,15 +3,19 @@ export const isMac = navigator.platform.startsWith('Mac')
 /** Turns a key press into a name such as `mod+shift+p`. */
 export function keyName(event: KeyboardEvent): string {
   const parts: string[] = []
-  const mod = isMac ? event.metaKey : event.ctrlKey
+  const mod = isMac ? event.metaKey : event.ctrlKey && event.key !== 'Tab'
   if (mod) parts.push('mod')
-  if (isMac && event.ctrlKey) parts.push('ctrl')
+  // This one switches tabs, with Ctrl on every system.
+  if (event.ctrlKey && (isMac || event.key === 'Tab')) parts.push('ctrl')
   if (event.altKey) parts.push('alt')
   let key = event.key
   // Option changes the character on macOS, so read letters and digits from the physical key.
   const physical = /^(?:Key|Digit)(.)$/.exec(event.code)?.[1]
   if (event.altKey && physical) key = physical
   if (event.code === 'Backquote' && (mod || event.ctrlKey)) key = '`'
+  // Shift turns brackets into braces.
+  const bracket = { BracketLeft: '[', BracketRight: ']' }[event.code]
+  if (mod && event.shiftKey && bracket) key = bracket
   const isSymbol = key.length === 1 && !/[a-z0-9]/i.test(key)
   if (event.shiftKey && !(isSymbol && parts.length === 0)) parts.push('shift')
   parts.push(key.toLowerCase())

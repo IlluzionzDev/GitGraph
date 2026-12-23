@@ -1,16 +1,22 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import { create } from 'zustand'
 import type { GraphLayout } from '../../../shared/graph'
+import type { ConflictPick } from '../../../shared/conflict'
+import type { History } from '../../../shared/history'
 import {
   DEFAULT_SETTINGS,
   type ActivityEntry,
   type AppInfo,
-  type Commit,
+  type BranchTip,
   type DiffSource,
+  type RebaseAction,
+  type RebaseCandidate,
   type RepoMeta,
   type Settings,
+  type Versions,
   type WorkingStatus
 } from '../../../shared/types'
+import type { MessageParts } from '../lib/format'
 
 /** Stands for the working tree wherever a commit SHA is expected. */
 export const WIP = 'WIP'
@@ -23,11 +29,37 @@ export type View =
   | { kind: 'merge'; path: string }
   | { kind: 'rebase'; base: string; baseLabel: string }
 
-export interface Draft {
-  summary: string
-  body: string
-  amend: boolean
+export interface Draft extends MessageParts {
+  /** The commit that this one will replace. */
+  amend: string | null
+  /** The message of that commit, if it was filled in here. */
+  loaded: string | null
   noVerify: boolean
+}
+
+/** How far someone has got with the conflicts of one file. */
+export interface MergeWork {
+  /** The text it is about. When the file has other conflicts later on, this no longer applies. */
+  merged: string
+  picks: Record<number, ConflictPick[]>
+  /** Conflicts where nothing is taken from either side. */
+  neither: number[]
+  /** The result, once it has been edited by hand. */
+  manual: string | null
+}
+
+export interface PlanItem extends RebaseCandidate {
+  action: RebaseAction
+  edited: string | null
+}
+
+/** An interactive rebase that is being prepared. */
+export interface RebasePlan {
+  base: string
+  tip: BranchTip
+  merges: number
+  /** Newest first, like the graph. */
+  items: PlanItem[]
 }
 
 export interface Search {
@@ -38,21 +70,20 @@ export interface Search {
   position: number
 }
 
-export interface RepoTab {
+export interface RepoTab extends History {
   path: string
   name: string
   loading: boolean
+  /** Why the repository could not be loaded at all. */
   error: string | null
+  /** What `meta`, `status` and `commits` were read from. Null until everything has been read once. */
+  versions: Versions | null
   meta: RepoMeta
   status: WorkingStatus
   /** Changes whenever the working tree is read again, so open diffs know to reload. */
   revision: number
-  logKey: string | null
-  commits: Commit[]
   layout: GraphLayout
-  rowOf: ReadonlyMap<string, number>
   hasMore: boolean
-  limit: number
   hidden: string[]
   solo: string[]
   /** Selected commits, oldest click first. WIP selects the working tree. */
@@ -62,16 +93,21 @@ export interface RepoTab {
   progress: string
   search: Search
   draft: Draft
+  /** The message for the merge in progress, once it differs from the one git prepared. */
+  message: MessageParts | null
+  merges: Record<string, MergeWork>
+  plan: RebasePlan | null
 }
 
 export const EMPTY_SEARCH: Search = { query: '', running: false, results: null, matches: new Set(), position: 0 }
-export const EMPTY_DRAFT: Draft = { summary: '', body: '', amend: false, noVerify: false }
+export const EMPTY_DRAFT: Draft = { summary: '', body: '', amend: null, loaded: null, noVerify: false }
 
 export const EMPTY_REPO: RepoTab = {
   path: '',
   name: '',
   loading: true,
   error: null,
+  versions: null,
   meta: {
     head: { sha: null, branch: null, detached: false },
     refs: [],
@@ -85,12 +121,10 @@ export const EMPTY_REPO: RepoTab = {
   },
   status: { staged: [], unstaged: [], conflicts: [] },
   revision: 0,
-  logKey: null,
   commits: [],
-  layout: { rows: [], laneCount: 1 },
   rowOf: new Map(),
+  layout: { laneCount: 1, rowAt: () => undefined },
   hasMore: false,
-  limit: 3000,
   hidden: [],
   solo: [],
   selection: [],
@@ -98,7 +132,10 @@ export const EMPTY_REPO: RepoTab = {
   busy: null,
   progress: '',
   search: EMPTY_SEARCH,
-  draft: EMPTY_DRAFT
+  draft: EMPTY_DRAFT,
+  message: null,
+  merges: {},
+  plan: null
 }
 
 export interface Toast {
@@ -224,3 +261,10 @@ export const isDirty = ({ status }: Pick<RepoTab, 'status'>): boolean =>
 /** Whether the working tree has its own row at the top of the graph. */
 export const hasWipRow = (repo: Pick<RepoTab, 'status' | 'meta'>): boolean =>
   isDirty(repo) || repo.meta.operation !== null
+
+/** The diff to open for a file in the working tree. */
+export function workingSource(file: { path: string; oldPath?: string; status: string }, kind: 'staged' | 'unstaged') {
+  return kind === 'staged'
+    ? ({ kind, path: file.path, ...(file.oldPath && { oldPath: file.oldPath }) } as const)
+    : ({ kind, path: file.path, untracked: file.status === '?' } as const)
+}

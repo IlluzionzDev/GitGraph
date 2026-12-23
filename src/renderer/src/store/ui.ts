@@ -1,6 +1,6 @@
 import type { Settings } from '../../../shared/types'
 import { app, errorInfo } from '../lib/api'
-import { getApp, setApp, type DialogResult, type DialogSpec, type MenuItem, type Toast } from './state'
+import { getApp, setApp, type AppState, type DialogResult, type DialogSpec, type MenuItem, type Toast } from './state'
 
 let nextId = 1
 
@@ -27,22 +27,23 @@ export function showError(error: unknown): void {
   toast('error', message, detail ? { detail } : {})
 }
 
+/** Dialogs that wait for the one on screen. Replacing it could lose what someone has typed. */
+const waiting: NonNullable<AppState['dialog']>[] = []
+
 /** Shows a dialog and resolves with the chosen action, or null when it is cancelled. */
 export function ask(spec: DialogSpec): Promise<DialogResult | null> {
-  getApp().dialog?.resolve(null)
   return new Promise((resolve) => {
     const id = nextId++
-    setApp({
-      menu: null,
-      dialog: {
-        id,
-        spec,
-        resolve: (result) => {
-          if (getApp().dialog?.id === id) setApp({ dialog: null })
-          resolve(result)
-        }
+    const dialog = {
+      id,
+      spec,
+      resolve: (result: DialogResult | null) => {
+        if (getApp().dialog?.id === id) setApp({ dialog: waiting.shift() ?? null })
+        resolve(result)
       }
-    })
+    }
+    if (getApp().dialog) waiting.push(dialog)
+    else setApp({ menu: null, dialog })
   })
 }
 
@@ -66,19 +67,10 @@ export function openMenuBelow(element: Element, items: MenuItem[]): void {
   setApp({ menu: { x: box.left, y: box.bottom + 4, items } })
 }
 
-let saveTimer: ReturnType<typeof setTimeout> | undefined
-let unsaved: Partial<Settings> = {}
-
-/** Applies settings right away and writes them to disk shortly after. */
+/** Applies settings right away. The main process writes them to disk shortly after. */
 export function updateSettings(patch: Partial<Settings>): void {
   setApp((state) => ({ settings: { ...state.settings, ...patch } }))
-  unsaved = { ...unsaved, ...patch }
-  clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => {
-    const changes = unsaved
-    unsaved = {}
-    app.saveSettings(changes).catch(showError)
-  }, 250)
+  app.saveSettings(patch).catch(showError)
 }
 
 export async function copy(text: string, what: string): Promise<void> {

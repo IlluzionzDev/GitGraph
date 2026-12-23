@@ -1,8 +1,10 @@
 import type {
   ActivityEntry,
   AppInfo,
+  BranchTip,
   BlameLine,
   CommitDetails,
+  CommitPage,
   ConflictContent,
   DiffOptions,
   DiffPayload,
@@ -14,24 +16,27 @@ import type {
   LogQuery,
   MergeMode,
   PullMode,
-  RebaseCandidate,
+  RebaseCandidates,
   RebaseStep,
   ReflogEntry,
   RepoSnapshot,
   ResetMode,
   Settings,
-  WorkingStatus
+  StatusUpdate,
+  UndoResult,
+  Versions
 } from './types'
 
 export type Resolution =
   | { kind: 'content'; text: string }
   | { kind: 'side'; side: 'ours' | 'theirs' }
-  /** Accept the file exactly as it is on disk. */
-  | { kind: 'as-is' }
+  /** Accept the file exactly as it is on disk. Conflict markers in it are only accepted on request. */
+  | { kind: 'as-is'; withMarkers?: boolean }
 
 export interface CommitInput {
   message: string
-  amend: boolean
+  /** The commit to replace, which has to be the last one. Null makes a new commit. */
+  amend: string | null
   noVerify: boolean
 }
 
@@ -51,9 +56,15 @@ export interface PushInput {
 
 /** Calls on one open repository. */
 export interface RepoApi {
-  snapshot(query: LogQuery, knownKey: string | null): Promise<RepoSnapshot>
-  status(): Promise<WorkingStatus>
+  /** Reads everything that has changed since the versions the caller has. */
+  snapshot(query: LogQuery, known: Versions | null): Promise<RepoSnapshot>
+  /** Reads only the working tree. */
+  status(known: number): Promise<StatusUpdate>
+  /** Continues the history from commits that are not loaded yet. */
+  commitsFrom(ends: string[], limit: number): Promise<CommitPage>
   commitDetails(sha: string): Promise<CommitDetails>
+  /** Says who signed a commit and whether that checks out, or null when it is not signed. */
+  signature(sha: string): Promise<string | null>
   rangeFiles(from: string, to: string): Promise<FileChange[]>
   diff(source: DiffSource, options: DiffOptions): Promise<DiffPayload>
   blame(path: string, rev: string | null): Promise<BlameLine[]>
@@ -61,7 +72,7 @@ export interface RepoApi {
   reflog(): Promise<ReflogEntry[]>
   search(query: string): Promise<string[]>
   conflict(path: string): Promise<ConflictContent>
-  rebaseCandidates(base: string): Promise<{ commits: RebaseCandidate[]; merges: number }>
+  rebaseCandidates(base: string): Promise<RebaseCandidates>
   headMessage(): Promise<string>
   identity(): Promise<GitIdentity>
   setIdentity(identity: GitIdentity, scope: 'global' | 'local'): Promise<void>
@@ -73,6 +84,7 @@ export interface RepoApi {
   applyPatch(patch: string, target: 'stage' | 'unstage' | 'discard', path: string): Promise<void>
   discard(tracked: string[], untracked: string[]): Promise<void>
   ignore(pattern: string): Promise<void>
+  /** Puts a file back to how it was in a commit, as an unstaged change. */
   restoreFile(sha: string, path: string): Promise<void>
   commit(input: CommitInput): Promise<void>
 
@@ -87,7 +99,8 @@ export interface RepoApi {
   merge(source: string, target: string, mode: MergeMode): Promise<void>
   fastForward(branch: string, to: string): Promise<void>
   rebase(onto: string, branch: string): Promise<void>
-  rebaseInteractive(base: string, steps: RebaseStep[]): Promise<void>
+  /** Refuses when the branch has moved since the steps were planned. */
+  rebaseInteractive(base: string, steps: RebaseStep[], tip: BranchTip): Promise<void>
   cherryPick(shas: string[], commit: boolean): Promise<void>
   revert(sha: string): Promise<void>
   reset(sha: string, mode: ResetMode): Promise<void>
@@ -118,21 +131,23 @@ export interface RepoApi {
   removeWorktree(path: string, force: boolean): Promise<void>
   updateSubmodule(path: string | null): Promise<void>
 
-  patchText(sha: string): Promise<string>
+  /** A commit as a patch. These are bytes, because files can use any encoding. */
+  exportPatch(sha: string): Promise<Uint8Array>
   applyPatchFile(file: string): Promise<void>
 
-  undo(): Promise<string>
-  redo(): Promise<string>
+  /** Takes back the last step. With an id, only if that is still the last one. */
+  undo(id: number | null): Promise<UndoResult>
+  redo(): Promise<UndoResult>
 }
 
 /** Calls that are not tied to one repository. */
 export interface AppApi {
   info(): Promise<AppInfo>
   settings(): Promise<Settings>
-  saveSettings(patch: Partial<Settings>): Promise<Settings>
+  saveSettings(patch: Partial<Settings>): Promise<void>
   pickDirectory(title: string): Promise<string | null>
   pickFile(title: string): Promise<string | null>
-  saveText(name: string, text: string): Promise<boolean>
+  saveFile(name: string, data: Uint8Array): Promise<boolean>
   copyText(text: string): Promise<void>
   reveal(path: string): Promise<void>
   openInEditor(path: string): Promise<void>
@@ -174,7 +189,7 @@ export interface Bridge {
 type MethodList<T> = Record<keyof T, true>
 
 const repoMethods: MethodList<RepoApi> = {
-  snapshot: true, status: true, commitDetails: true, rangeFiles: true, diff: true, blame: true,
+  snapshot: true, status: true, commitsFrom: true, commitDetails: true, signature: true, rangeFiles: true, diff: true, blame: true,
   fileHistory: true, reflog: true, search: true, conflict: true, rebaseCandidates: true,
   headMessage: true, identity: true, setIdentity: true, stage: true, stageAll: true, unstage: true,
   unstageAll: true, applyPatch: true, discard: true, ignore: true, restoreFile: true, commit: true,
@@ -185,11 +200,11 @@ const repoMethods: MethodList<RepoApi> = {
   deleteTag: true, pushTag: true, deleteRemoteTag: true, stashPush: true, stashApply: true,
   stashDrop: true, fetch: true, fetchInBackground: true, pull: true, push: true, addRemote: true, editRemote: true,
   removeRemote: true, addWorktree: true, removeWorktree: true, updateSubmodule: true,
-  patchText: true, applyPatchFile: true, undo: true, redo: true
+  exportPatch: true, applyPatchFile: true, undo: true, redo: true
 }
 
 const appMethods: MethodList<AppApi> = {
-  info: true, settings: true, saveSettings: true, pickDirectory: true, pickFile: true, saveText: true,
+  info: true, settings: true, saveSettings: true, pickDirectory: true, pickFile: true, saveFile: true,
   copyText: true, reveal: true, openInEditor: true, openWithSystem: true, openRepo: true,
   closeRepo: true, initRepo: true, clone: true, cancelClone: true, activity: true, answerPrompt: true,
   terminalOpen: true, terminalWrite: true, terminalResize: true, terminalClose: true

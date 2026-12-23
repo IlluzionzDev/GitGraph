@@ -43,7 +43,8 @@ export class AskpassServer {
 
   constructor(
     private readonly directory: string,
-    private readonly onPrompt: (request: PromptRequest) => void
+    /** Returns false when there is no window to ask in. */
+    private readonly onPrompt: (request: PromptRequest) => boolean
   ) {
     const name = `gitgraph-${process.pid}-${randomBytes(4).toString('hex')}`
     this.socketPath = process.platform === 'win32' ? `\\\\.\\pipe\\${name}` : join(tmpdir(), `${name}.sock`)
@@ -75,8 +76,13 @@ export class AskpassServer {
     this.waiting.delete(id)
   }
 
-  stop(): void {
+  /** Answers every open question with no. Nobody can do it once the window has closed. */
+  cancelAll(): void {
     for (const id of this.waiting.keys()) this.answer(id, null)
+  }
+
+  stop(): void {
+    this.cancelAll()
     this.server.close()
     if (process.platform !== 'win32') rmSync(this.socketPath, { force: true })
   }
@@ -95,7 +101,8 @@ export class AskpassServer {
         this.waiting.set(id, socket)
         socket.on('close', () => this.waiting.delete(id))
         // Usernames and host key questions are not secret, so they are shown while typing.
-        this.onPrompt({ id, text: prompt, secret: !/^username|\(yes\/no/i.test(prompt) })
+        const shown = this.onPrompt({ id, text: prompt, secret: !/^username|\(yes\/no/i.test(prompt) })
+        if (!shown) this.answer(id, null)
       } catch {
         socket.destroy()
       }

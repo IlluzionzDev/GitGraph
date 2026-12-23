@@ -552,7 +552,7 @@ kbd {
 .palette-none { padding: 18px; text-align: center; color: var(--muted); }
 
 .menu-layer { position: fixed; inset: 0; z-index: 50; }
-.menu { position: fixed; min-width: 210px; max-width: 420px; max-height: calc(100vh - 8px); overflow-y: auto; padding: 5px; background: var(--raised); border-radius: 8px; box-shadow: var(--shadow); }
+.menu { position: fixed; outline: 0; min-width: 210px; max-width: 420px; max-height: calc(100vh - 8px); overflow-y: auto; padding: 5px; background: var(--raised); border-radius: 8px; box-shadow: var(--shadow); }
 .menu button { display: flex; align-items: center; gap: 14px; justify-content: space-between; width: 100%; min-height: 27px; padding: 3px 10px; border-radius: 5px; }
 .menu button:focus, .menu button:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); outline: 0; }
 .menu button.is-danger { color: var(--removed); }

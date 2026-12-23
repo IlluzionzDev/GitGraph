@@ -15,15 +15,17 @@ import {
 } from 'lucide-react'
 import { useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import type { RefInfo } from '../../../shared/types'
-import { shortSha, splitPath } from '../lib/format'
+import { byName, shortSha, splitPath } from '../lib/format'
 import { useRowWindow } from '../lib/useRowWindow'
 import { refHint } from '../lib/hints'
 import * as actions from '../store/actions'
-import { combineItems, refMenu, remoteMenu, stashMenu, worktreeMenu } from '../store/menus'
-import { goToCommit, openRepo, setSolo, toggleHidden } from '../store/repos'
+import { refMenu, remoteMenu, stashMenu, worktreeMenu } from '../store/menus'
+import { goToCommit, setSolo, toggleHidden } from '../store/navigate'
 import { getRepo, useRepo, useRepoPath } from '../store/state'
+import { onTabClosed, openRepo } from '../store/tabs'
 import { openMenu } from '../store/ui'
 import { IconButton } from './bits'
+import { refDragProps } from './refDrag'
 import { tip } from './Tooltip'
 
 const ROW = 26
@@ -53,40 +55,7 @@ interface Row {
 
 /** Remembers which groups are closed for each repository while the app is open. */
 const closedGroups = new Map<string, Set<string>>()
-
-interface Dragged {
-  path: string
-  ref: RefInfo
-}
-let dragged: Dragged | null = null
-
-/** Props that let a branch be dragged onto another branch. Shared with the graph's labels. */
-export function refDragProps(path: string, ref: RefInfo) {
-  const accepts = (): boolean => dragged !== null && dragged.path === path && dragged.ref.full !== ref.full && ref.kind !== 'tag'
-  return {
-    draggable: true,
-    onDragStart: (event: React.DragEvent) => {
-      dragged = { path, ref }
-      event.stopPropagation()
-      event.dataTransfer.effectAllowed = 'link'
-      event.dataTransfer.setData('text/x-ref', ref.full)
-    },
-    onDragEnd: () => {
-      dragged = null
-    },
-    onDragOver: (event: React.DragEvent) => {
-      if (!accepts()) return
-      event.preventDefault()
-      event.currentTarget.classList.add('is-drop')
-    },
-    onDragLeave: (event: React.DragEvent) => event.currentTarget.classList.remove('is-drop'),
-    onDrop: (event: React.DragEvent) => {
-      event.currentTarget.classList.remove('is-drop')
-      if (!accepts() || !dragged) return
-      openMenu(event, combineItems(path, dragged.ref, ref))
-    }
-  }
-}
+onTabClosed((path) => closedGroups.delete(path))
 
 interface TreeNode {
   name: string
@@ -134,7 +103,8 @@ export function Sidebar() {
     const result: Row[] = []
     const needle = filter.trim().toLowerCase()
     const isOpen = (key: string): boolean => needle !== '' || !closed.has(key)
-    const isHidden = (ref: RefInfo): boolean => (solo.length > 0 ? !solo.includes(ref.full) : hidden.includes(ref.full))
+    const listed = new Set(solo.length > 0 ? solo : hidden)
+    const isHidden = (ref: RefInfo): boolean => listed.has(ref.full) !== solo.length > 0
     const matches = (text: string): boolean => text.toLowerCase().includes(needle)
 
     const refRow = (ref: RefInfo, label: string, depth: number, icon: ReactNode): Row => ({
@@ -160,7 +130,7 @@ export function Sidebar() {
 
     const addTree = (node: TreeNode, prefix: string, depth: number, icon: ReactNode): void => {
       const children = [...node.children.values()].toSorted(
-        (a, b) => Number(Boolean(a.ref)) - Number(Boolean(b.ref)) || a.name.localeCompare(b.name, undefined, { numeric: true })
+        (a, b) => Number(Boolean(a.ref)) - Number(Boolean(b.ref)) || byName(a.name, b.name)
       )
       for (const child of children) {
         if (child.ref) {
@@ -222,7 +192,7 @@ export function Sidebar() {
 
     const tags = meta.refs.filter((r) => r.kind === 'tag' && matches(r.name))
     if (section('tags', 'Tags', <Tag size={14} />, tags.length, { label: 'Create tag', hint: 'Gives the commit you are on a lasting name, such as a version number.', run: () => void actions.createTag(path, 'HEAD') })) {
-      const ordered = tags.toSorted((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }))
+      const ordered = tags.toSorted((a, b) => byName(b.name, a.name))
       for (const ref of ordered) result.push(refRow(ref, ref.name, 1, <Tag size={13} />))
     }
 

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Repo } from '../../src/main/git/repo'
-import { DIFF, QUERY, Sandbox, diverge, outcome } from './helpers'
+import { DIFF, QUERY, Sandbox, diverge, load, outcome, statusOf } from './helpers'
 
 let box: Sandbox
 let repo: Repo
@@ -17,27 +17,50 @@ describe('snapshot', () => {
   it('reads refs and skips the log when nothing moved', async () => {
     box.git('branch', 'topic/x')
     box.git('tag', '-a', 'v1', '-m', 'release')
-    const snapshot = await repo.snapshot(QUERY, null)
-    expect(snapshot.meta.head).toEqual({ branch: 'main', sha: first, detached: false })
-    expect(snapshot.meta.refs.map((r) => [r.kind, r.name, r.sha])).toEqual([
+    const { meta } = await load(repo)
+    expect(meta.head).toEqual({ branch: 'main', sha: first, detached: false })
+    expect(meta.refs.map((r) => [r.kind, r.name, r.sha])).toEqual([
       ['local', 'main', first],
       ['local', 'topic/x', first],
       ['tag', 'v1', first]
     ])
-    expect((await repo.snapshot(QUERY, snapshot.logKey)).commits).toBeUndefined()
-    box.commit('second')
-    expect((await repo.snapshot(QUERY, snapshot.logKey)).commits).toHaveLength(2)
+  })
+
+  it('finds the commit behind a tag of a tag', async () => {
+    box.git('tag', '-a', 'inner', '-m', 'inner')
+    box.git('tag', '-a', 'outer', '-m', 'outer', 'inner')
+    const { meta } = await load(repo)
+    expect(meta.refs.map((r) => [r.name, r.sha])).toEqual([['main', first], ['inner', first], ['outer', first]])
+  })
+
+  it('leaves out what has not changed since the last time', async () => {
+    const { versions } = await repo.snapshot(QUERY, null)
+    expect(await repo.snapshot(QUERY, versions)).toEqual({ versions })
+    expect(await repo.status(versions.status)).toEqual({ version: versions.status })
+
+    box.write('new.txt', 'new\n')
+    const edited = await repo.snapshot(QUERY, versions)
+    expect(Object.keys(edited)).toEqual(['versions', 'status'])
+    box.git('tag', 'v1')
+    const tagged = await repo.snapshot(QUERY, edited.versions)
+    expect(tagged.meta!.refs.map((r) => r.name)).toEqual(['main', 'v1'])
+    expect(tagged.status).toBeUndefined()
+
+    const second = box.commit('second')
+    const { history } = await repo.snapshot(QUERY, tagged.versions)
+    expect(history).toMatchObject({ kind: 'add', commits: [{ sha: second }] })
+    // Whoever does not have the last answer gets everything.
+    expect((await repo.snapshot(QUERY, versions)).history?.kind).toBe('replace')
   })
 
   it('limits, hides and isolates branches', async () => {
     diverge(box)
-    const all = await repo.snapshot(QUERY, null)
-    expect(all.commits).toHaveLength(3)
-    expect((await repo.snapshot({ ...QUERY, hidden: ['refs/heads/feature'] }, null)).commits).toHaveLength(2)
-    const solo = await repo.snapshot({ ...QUERY, solo: ['refs/heads/feature'] }, null)
-    expect(solo.commits!.map((c) => c.subject)).toEqual(['feature change', 'first'])
-    const limited = await repo.snapshot({ ...QUERY, limit: 1 }, null)
-    expect([limited.commits!.length, limited.hasMore]).toEqual([1, true])
+    expect((await load(repo)).commits).toHaveLength(3)
+    expect((await load(repo, { ...QUERY, hidden: ['refs/heads/feature'] })).commits).toHaveLength(2)
+    const solo = await load(repo, { ...QUERY, solo: ['refs/heads/feature'] })
+    expect(solo.commits.map((c) => c.subject)).toEqual(['feature change', 'first'])
+    const limited = await load(repo, { ...QUERY, limit: 1 })
+    expect([limited.commits.length, limited.hasMore]).toEqual([1, true])
   })
 })
 
@@ -45,25 +68,25 @@ describe('commit', () => {
   it('amends an empty commit, but does not empty a commit by amending', async () => {
     box.commit('has a file', { 'extra.txt': 'x\n' })
     box.git('rm', '-q', 'extra.txt')
-    await expect(repo.commit({ message: 'gone', amend: true, noVerify: false })).rejects.toThrow('leave the last commit empty')
+    await expect(repo.commit({ message: 'gone', amend: box.sha('HEAD'), noVerify: false })).rejects.toThrow('leave the last commit empty')
     box.git('commit', '-q', '-m', 'removed')
     box.git('commit', '-q', '--allow-empty', '-m', 'emtpy')
-    await repo.commit({ message: 'empty', amend: true, noVerify: false })
+    await repo.commit({ message: 'empty', amend: box.sha('HEAD'), noVerify: false })
     expect(box.git('log', '-1', '--format=%s')).toBe('empty')
   })
 
   it('commits, amends and undoes back to staged changes', async () => {
     box.write('a.txt', 'two\n')
     await repo.stageAll()
-    await repo.commit({ message: 'second\n\n# not a comment', amend: false, noVerify: false })
+    await repo.commit({ message: 'second\n\n# not a comment', amend: null, noVerify: false })
     expect(box.git('log', '-1', '--format=%B')).toBe('second\n\n# not a comment')
-    await repo.commit({ message: 'renamed', amend: true, noVerify: false })
+    await repo.commit({ message: 'renamed', amend: box.sha('HEAD'), noVerify: false })
     expect(box.subjects()).toEqual(['renamed', 'first'])
     await repo.undo()
     expect(box.subjects()).toEqual(['second', 'first'])
     await repo.undo()
     expect(box.subjects()).toEqual(['first'])
-    expect((await repo.status()).staged.map((f) => f.path)).toEqual(['a.txt'])
+    expect((await statusOf(repo)).staged.map((f) => f.path)).toEqual(['a.txt'])
     await repo.redo()
     expect(box.subjects()).toEqual(['second', 'first'])
   })
@@ -145,7 +168,7 @@ describe('inspection', () => {
 
   it('exports a patch and applies it elsewhere', async () => {
     const second = box.commit('second', { 'a.txt': 'two\n' })
-    const patch = await repo.patchText(second)
+    const patch = await repo.exportPatch(second)
     box.git('reset', '-q', '--hard', first)
     const { writeFileSync } = await import('node:fs')
     writeFileSync(`${box.dir}/x.patch`, patch)
@@ -156,9 +179,9 @@ describe('inspection', () => {
   it('manages worktrees', async () => {
     const path = `${box.dir}/linked`
     await repo.addWorktree(path, 'linked', true)
-    const { worktrees } = (await repo.snapshot(QUERY, null)).meta
+    const { worktrees } = (await load(repo)).meta
     expect(worktrees.map((w) => [w.branch, w.isMain, w.isCurrent])).toEqual([['main', true, true], ['linked', false, false]])
     await repo.removeWorktree(path, false)
-    expect((await repo.snapshot(QUERY, null)).meta.worktrees).toHaveLength(1)
+    expect((await load(repo)).meta.worktrees).toHaveLength(1)
   })
 })

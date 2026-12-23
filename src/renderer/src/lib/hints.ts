@@ -1,12 +1,10 @@
 import type { FileChange, PullMode, RefInfo, RepoMeta } from '../../../shared/types'
+import { currentBranch } from './branches'
 import { plural } from './format'
 
 /** Tooltip texts that depend on the state of the repository. */
 
 type State = Pick<RepoMeta, 'head' | 'refs' | 'remotes'>
-
-const currentBranch = ({ head, refs }: State): RefInfo | undefined =>
-  refs.find((r) => r.kind === 'local' && r.name === head.branch)
 
 /** What a pull does when both sides have new commits. */
 const COMBINES: Record<PullMode, string> = {

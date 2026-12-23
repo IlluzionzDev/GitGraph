@@ -63,6 +63,32 @@ cloud workspaces, AI features, sign-in, telemetry and auto-update.
 | Highlighting | Shiki in a web worker | VS Code grammars without blocking the UI |
 | State | Zustand | Small, and works outside React for commands and shortcuts |
 
+### Where things are
+
+| Folder | Holds |
+| --- | --- |
+| `src/shared` | Types, the IPC contract, and logic without side effects: diffs, conflicts, graph layout, history updates |
+| `src/main/git` | One repository. `state` and `refs` read it, `writer` queues changes and records undo steps in `journal`, `repo` has the operations |
+| `src/main` | The window, settings, terminals, credential prompts, file watching and the environment that git runs in |
+| `src/renderer/src/store` | State per tab, refreshing, navigation, commands, menus, and one file of actions per subject |
+| `src/renderer/src/components` | The views. Merge, rebase, blame, history and the terminal are loaded when they are first needed |
+
+### Speed
+
+The rule is to do nothing twice, and never to wait for something that is not needed yet.
+
+- **Reading.** Every part of a repository's state has a version. The interface sends the versions it
+  has, and only gets the parts that changed. In repositories with many refs, only refs that moved are
+  read in full.
+- **History.** It is read in pages, and each page starts where the last one ended. After a commit or a
+  fetch, only the new commits are read and merged into the list, however long that is.
+- **Graph.** The layout works out rows as they come into view.
+- **Starting.** The login shell can take a second to give its `PATH`. Reading starts with the one from
+  the last time, while anything that can run a hook waits for the real one. The first repository is
+  read while the window loads. On a Mac, Apple's `git` launcher is skipped after the first run.
+- **Highlighting.** The worker prepares the languages in a file list before a file is opened, and only
+  colours a file as far down as the diff goes.
+
 ### Processes and safety
 
 - `contextIsolation`, `sandbox`, no `nodeIntegration`, a strict CSP, and an `app://` protocol.
@@ -89,7 +115,17 @@ left. Lanes never shift sideways, which keeps lines straight and easy to follow.
 
 Before and after each history operation the app records `HEAD` and all branch and tag positions.
 Undo restores the earlier positions, and refuses if the repository has moved since. Discarded file
-contents are saved as blobs first, so a discard can be undone too.
+contents are saved as blobs first, so a discard can be undone too. Files are put back with a rename,
+so they are never missing or half written.
+
+Each step has a number. The Undo button on a message only takes back the step it came with.
+
+### Unfinished work
+
+Things that someone has typed or chosen belong to their repository, not to the view that shows them:
+commit messages, merge choices and rebase plans survive a look at another tab. They are tied to what
+they were made for. A rebase plan starts again when the branch moves, an amend is cancelled when there
+is a newer commit, and merge choices are dropped when the file has other conflicts.
 
 ## 4. Layout
 
@@ -116,8 +152,9 @@ contents are saved as blobs first, so a discard can be undone too.
 
 ## 6. Testing
 
-- **Unit:** parsers, graph layout, diff parsing, patch building, conflict parsing.
-- **Integration:** every repository operation against temporary repositories with a real `git`.
+- **Unit:** parsers, graph layout, diff parsing, patch building, conflict parsing, tooltips.
+- **Integration:** every repository operation against temporary repositories with a real `git`, and
+  random histories that must stay the same as what `git` reads.
 - **End-to-end:** Playwright drives the built Electron app. Set `GITGRAPH_APP` to the program inside
   a packaged build to run the same tests against that.
 

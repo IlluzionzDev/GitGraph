@@ -1,11 +1,13 @@
 import { ArrowLeft, GripVertical } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import type { RebaseAction, RebaseCandidate, RebaseStep } from '../../../shared/types'
+import type { RebaseAction } from '../../../shared/types'
 import { errorInfo, git } from '../lib/api'
 import { formatDate, plural, shortSha } from '../lib/format'
-import { run } from '../store/actions'
-import { setView } from '../store/repos'
-import { useApp, useRepo, useRepoPath } from '../store/state'
+import { planProblem, planSteps } from '../lib/rebasePlan'
+import { isBusy, run } from '../store/actions'
+import { setView } from '../store/navigate'
+import { getRepo, patchRepo, useApp, useRepo, useRepoPath, type PlanItem, type RebasePlan } from '../store/state'
+import { toast } from '../store/ui'
 import { Empty, IconButton, Kbd } from './bits'
 import { tip } from './Tooltip'
 
@@ -18,86 +20,58 @@ const ACTIONS: { id: RebaseAction; key: string; label: string; hint: string }[] 
   { id: 'drop', key: 'd', label: 'Drop', hint: 'Removes the commit.' }
 ]
 
-interface Item extends RebaseCandidate {
-  action: RebaseAction
-  edited: string | null
-}
-
-/** Finds the message each step should end up with. Items run from oldest to newest. */
-function planSteps(items: Item[]): { steps: RebaseStep[]; messageOf: Map<string, string> } {
-  const messageOf = new Map<string, string>()
-  const steps: RebaseStep[] = []
-  let combined = ''
-  for (const item of items) {
-    const { sha, action } = item
-    if (action === 'drop' || action === 'fixup') {
-      steps.push({ sha, action })
-      continue
-    }
-    if (action === 'squash') {
-      combined = item.edited ?? `${combined}\n\n${item.message}`
-      messageOf.set(sha, combined)
-      steps.push({ sha, action, message: combined })
-      continue
-    }
-    combined = action === 'reword' ? (item.edited ?? item.message) : item.message
-    if (action === 'reword') messageOf.set(sha, combined)
-    steps.push({ sha, action, ...(action === 'reword' && { message: combined }) })
-  }
-  return { steps, messageOf }
-}
-
-export function RebaseView({ base, baseLabel }: { base: string; baseLabel: string }) {
-  const path = useRepoPath()
-  const branch = useRepo((r) => r.meta.head.branch) ?? 'HEAD'
-  const relative = useApp((s) => s.settings.relativeDates)
-  const [items, setItems] = useState<Item[] | null>(null)
-  const [merges, setMerges] = useState(0)
+/** Reads the plan for this base, and again when the branch has moved. */
+function usePlan(path: string, base: string): { plan: RebasePlan | null; error: string | null } {
+  const { branch, sha } = useRepo((r) => r.meta.head)
+  const saved = useRepo((r) => r.plan)
+  const plan = saved && saved.base === base && saved.tip.branch === branch && saved.tip.sha === sha ? saved : null
   const [error, setError] = useState<string | null>(null)
-  const [current, setCurrent] = useState(0)
-  const [dragging, setDragging] = useState<string | null>(null)
-  const list = useRef<HTMLDivElement>(null)
-
+  const missing = plan === null
   useEffect(() => {
+    if (!missing) return
     let live = true
+    const outdated = getRepo(path)?.plan?.base === base
     git(path)
       .rebaseCandidates(base)
-      .then((result) => {
+      .then((read) => {
         if (!live) return
-        setMerges(result.merges)
-        // Shown newest first, like the graph.
-        setItems(result.commits.toReversed().map((c) => ({ ...c, action: 'pick', edited: null })))
+        const items = read.commits.toReversed().map((commit): PlanItem => ({ ...commit, action: 'pick', edited: null }))
+        patchRepo(path, { plan: { base, tip: read.tip, merges: read.merges, items } })
+        setError(null)
+        if (outdated) toast('info', `${branch ?? 'HEAD'} has changed`, { detail: 'The plan starts again from its commits as they are now.' })
       })
       .catch((e: unknown) => live && setError(errorInfo(e).message))
     return () => {
       live = false
     }
-  }, [path, base])
+  }, [path, base, branch, sha, missing])
+  return { plan, error }
+}
+
+export default function RebaseView({ base, baseLabel }: { base: string; baseLabel: string }) {
+  const path = useRepoPath()
+  const branch = useRepo((r) => r.meta.head.branch) ?? 'HEAD'
+  const relative = useApp((s) => s.settings.relativeDates)
+  const { plan, error } = usePlan(path, base)
+  const [current, setCurrent] = useState(0)
+  const [dragging, setDragging] = useState<string | null>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const loaded = plan !== null
   useEffect(() => {
-    if (items) list.current?.focus()
-    // Focus once, when the list first appears.
-    // eslint-disable-next-line react/exhaustive-deps
-  }, [items === null])
+    if (loaded) list.current?.focus()
+  }, [loaded])
 
-  const close = (): void => setView(path, { kind: 'graph' })
+  const cancel = (): void => patchRepo(path, { view: { kind: 'graph' }, plan: null })
   if (error) return <Empty title="This rebase could not be prepared"><p>{error}</p></Empty>
-  if (!items) return <div className="empty" />
+  if (!plan) return <div className="empty" />
 
+  const { items, merges } = plan
+  const setItems = (next: PlanItem[]): void => patchRepo(path, { plan: { ...plan, items: next } })
   const { steps, messageOf } = planSteps(items.toReversed())
-  const kept = steps.filter((s) => s.action !== 'drop')
-  const problem =
-    items.length === 0
-      ? `${branch} has no commits after ${baseLabel}.`
-      : kept.length === 0
-        ? 'Keep at least one commit.'
-        : kept[0]!.action === 'squash' || kept[0]!.action === 'fixup'
-          ? 'The oldest commit cannot be squashed, because nothing is below it.'
-          : [...messageOf.values()].some((m) => !m.trim())
-            ? 'Every commit needs a message.'
-            : null
+  const problem = planProblem(plan, branch, baseLabel)
 
   const setAction = (index: number, action: RebaseAction): void =>
-    setItems(items.map((item, i) => (i === index ? { ...item, action, edited: null } : item)))
+    setItems(items.map((item, i) => (i === index && item.action !== action ? { ...item, action, edited: null } : item)))
   const move = (from: number, to: number): void => {
     if (to < 0 || to >= items.length) return
     const next = [...items]
@@ -107,21 +81,25 @@ export function RebaseView({ base, baseLabel }: { base: string; baseLabel: strin
     setCurrent(to)
   }
   const start = async (): Promise<void> => {
-    close()
-    await run(path, 'Rebasing', (api) => api.rebaseInteractive(base, steps), { success: 'Rebase finished', undoable: true })
+    if (isBusy(path)) return
+    setView(path, { kind: 'graph' })
+    const started = await run(path, 'Rebasing', (api) => api.rebaseInteractive(base, steps, plan.tip), { success: 'Rebase finished' })
+    // When nothing came of it, go back to the plan.
+    if (started || getRepo(path)?.meta.operation) patchRepo(path, { plan: null })
+    else setView(path, { kind: 'rebase', base, baseLabel })
   }
 
   return (
     <div className="rebase">
       <div className="view-head">
-        <IconButton label="Cancel rebase" hint="Nothing has changed yet." onClick={close}><ArrowLeft size={16} /></IconButton>
+        <IconButton label="Cancel rebase" hint="Nothing has changed yet." onClick={cancel}><ArrowLeft size={16} /></IconButton>
         <div className="view-title">
           <span>Interactive rebase</span>
           <span className="muted">{plural(items.length, 'commit')} from {branch} onto {baseLabel}</span>
         </div>
         <span className="spacer" />
         {problem && <span className="is-conflict">{problem}</span>}
-        <button type="button" className="button is-small" onClick={close}>Cancel</button>
+        <button type="button" className="button is-small" onClick={cancel}>Cancel</button>
         <button type="button" className="button is-small is-primary" disabled={problem !== null} {...tip('Start rebase', { text: problem ?? 'Rewrites these commits as you set them up here. You can undo it afterwards.' })} onClick={() => void start()}>Start rebase</button>
       </div>
       {merges > 0 && <p className="notice">{plural(merges, 'merge commit')} in this range will be flattened into a straight line.</p>}
@@ -136,7 +114,7 @@ export function RebaseView({ base, baseLabel }: { base: string; baseLabel: strin
           const down = event.key === 'ArrowDown' || event.code === 'KeyJ'
           const up = event.key === 'ArrowUp' || event.code === 'KeyK'
           const action = ACTIONS.find((a) => a.key === event.key)
-          if (event.key === 'Escape') close()
+          if (event.key === 'Escape') cancel()
           else if (event.altKey && (up || down)) move(current, current + (down ? 1 : -1))
           else if (up || down) setCurrent(Math.min(Math.max(current + (down ? 1 : -1), 0), items.length - 1))
           else if (action) setAction(current, action.id)

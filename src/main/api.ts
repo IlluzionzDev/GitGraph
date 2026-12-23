@@ -3,18 +3,19 @@ import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
-import { app, clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
-import { APP_METHODS, REPO_METHODS, type AppApi, type AppEvents, type CallResult } from '../shared/ipc'
+import { app, clipboard, dialog, ipcMain, nativeTheme, shell, type BrowserWindow } from 'electron'
+import { APP_METHODS, REPO_METHODS, type AppApi, type AppEvents, type CallResult, type RepoApi } from '../shared/ipc'
 import type { ActivityEntry } from '../shared/types'
 import type { AskpassServer } from './askpass'
+import type { Environment } from './environment'
 import { GitError, runGit, safeRef } from './git/exec'
-import { resolveRepo } from './git/reads'
+import { resolveRepo } from './git/paths'
 import { Repo } from './git/repo'
 import type { SettingsStore } from './settings'
 import type { Terminals } from './terminal'
 import { RepoWatcher } from './watcher'
 
-export type Emit = <K extends keyof AppEvents>(name: K, payload: AppEvents[K]) => void
+export type Emit = <K extends keyof AppEvents>(name: K, payload: AppEvents[K]) => boolean
 
 interface Services {
   window: () => BrowserWindow | null
@@ -22,11 +23,14 @@ interface Services {
   askpass: AskpassServer
   terminals: Terminals
   activity: ActivityEntry[]
-  env: Record<string, string | undefined>
-  /** Resolves once `env` is complete. */
-  ready: Promise<void>
+  environment: Environment
   emit: Emit
 }
+
+/** Calls that only read, and never start a program of the user's such as a hook or a password helper. */
+const READS: ReadonlySet<string> = new Set([
+  'info', 'settings', 'saveSettings', 'activity', 'openRepo', 'closeRepo', 'snapshot', 'status', 'commitsFrom', 'commitDetails', 'rangeFiles', 'diff'
+] satisfies (keyof AppApi | keyof RepoApi)[])
 
 /** Reads the folder name out of a clone URL. */
 export function repoNameFromUrl(url: string): string {
@@ -50,8 +54,19 @@ const respond = async (work: () => unknown): Promise<CallResult> => {
   }
 }
 
-export function registerApi({ window, settings, askpass, terminals, activity, env, ready, emit }: Services): () => void {
+export interface Api {
+  /** Starts reading a repository before the interface asks for it. */
+  prepare: (path: string) => void
+  /** Tells the interface to read every open repository again. */
+  refresh: () => void
+  /** Stops watching, and resolves once every change to a repository has finished. */
+  dispose: () => Promise<void>
+}
+
+export function registerApi({ window, settings, askpass, terminals, activity, environment, emit }: Services): Api {
   const open = new Map<string, { repo: Repo; watcher: RepoWatcher }>()
+  /** Repositories whose tab has closed while they were still busy. */
+  const finishing = new Map<string, Repo>()
   let clone: AbortController | null = null
 
   const pick = async (title: string, property: 'openDirectory' | 'openFile'): Promise<string | null> => {
@@ -59,6 +74,27 @@ export function registerApi({ window, settings, askpass, terminals, activity, en
     const parent = window()
     const result = await (parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options))
     return result.canceled ? null : (result.filePaths[0] ?? null)
+  }
+
+  const openAt = async (path: string): Promise<{ repo: Repo; watcher: RepoWatcher }> => {
+    // Tabs are opened with the path that an earlier call returned, so there is nothing to look up.
+    const known = open.get(path)
+    if (known && existsSync(path)) return known
+    const paths = await resolveRepo(path)
+    const { root } = paths
+    let entry = open.get(root)
+    if (!entry) {
+      // Two of them for one repository would not wait for each other.
+      const repo =
+        finishing.get(root) ??
+        new Repo(paths, {
+          trash: (file) => shell.trashItem(file),
+          progress: (text) => emit('progress', { path: root, text })
+        })
+      entry = { repo, watcher: new RepoWatcher(paths, (kind) => emit('repo-changed', { path: root, kind })) }
+      open.set(root, entry)
+    }
+    return entry
   }
 
   const api: AppApi = {
@@ -72,15 +108,19 @@ export function registerApi({ window, settings, askpass, terminals, activity, en
       }
     },
     settings: async () => settings.get(),
-    saveSettings: async (patch) => settings.update(patch),
+    async saveSettings(patch) {
+      settings.update(patch)
+      // Decides which theme `prefers-color-scheme` reports, also for "Match system".
+      if (patch.theme) nativeTheme.themeSource = patch.theme
+    },
     pickDirectory: (title) => pick(title, 'openDirectory'),
     pickFile: (title) => pick(title, 'openFile'),
-    async saveText(name, text) {
+    async saveFile(name, data) {
       const parent = window()
       const options = { defaultPath: join(homedir(), name) }
       const result = await (parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options))
       if (result.canceled || !result.filePath) return false
-      await writeFile(result.filePath, text)
+      await writeFile(result.filePath, data)
       return true
     },
     copyText: async (text) => clipboard.writeText(text),
@@ -99,7 +139,7 @@ export function registerApi({ window, settings, askpass, terminals, activity, en
         const child = spawn(windows ? `"${command}"` : command, [...args, windows ? `"${target}"` : target], {
           detached: true,
           stdio: 'ignore',
-          env,
+          env: environment.vars,
           shell: windows
         })
         child.on('error', () => fail(new Error(`Could not start "${command}". Check the editor command in Settings.`)))
@@ -110,23 +150,20 @@ export function registerApi({ window, settings, askpass, terminals, activity, en
       })
     },
     async openRepo(path) {
-      const paths = await resolveRepo(path)
-      const name = basename(paths.root)
-      if (!open.has(paths.root)) {
-        const repo = new Repo(paths, {
-          trash: (file) => shell.trashItem(file),
-          progress: (text) => emit('progress', { path: paths.root, text })
-        })
-        const watcher = new RepoWatcher(paths, (kind) => emit('repo-changed', { path: paths.root, kind }))
-        open.set(paths.root, { repo, watcher })
-      }
-      const recent = settings.get().recent.filter((item) => item.path !== paths.root)
-      settings.update({ recent: [{ path: paths.root, name, openedAt: Date.now() }, ...recent].slice(0, 30) })
-      return { path: paths.root, name }
+      const { repo } = await openAt(path)
+      const { root } = repo.paths
+      const name = basename(root)
+      const recent = settings.get().recent.filter((item) => item.path !== root)
+      settings.update({ recent: [{ path: root, name, openedAt: Date.now() }, ...recent].slice(0, 30) })
+      return { path: root, name }
     },
     async closeRepo(path) {
-      open.get(path)?.watcher.close()
+      const entry = open.get(path)
+      if (!entry) return
+      entry.watcher.close()
       open.delete(path)
+      finishing.set(path, entry.repo)
+      void entry.repo.idle().then(() => finishing.delete(path))
     },
     async initRepo(path) {
       await mkdir(path, { recursive: true })
@@ -158,28 +195,44 @@ export function registerApi({ window, settings, askpass, terminals, activity, en
     terminalClose: async (id) => terminals.close(id)
   }
 
+  /** Runs one call from the interface, once the programs it may need can be found. */
+  const answer = (method: string, methods: ReadonlySet<string>, event: Electron.IpcMainInvokeEvent, work: () => unknown): Promise<CallResult> =>
+    respond(async () => {
+      if (!trusted(event) || !methods.has(method)) throw new Error(`Unknown call: ${method}`)
+      await (READS.has(method) ? environment.readable : environment.ready)
+      return work()
+    })
+  type Methods = Record<string, (...args: unknown[]) => unknown>
+
   const trusted = (event: Electron.IpcMainInvokeEvent): boolean =>
     event.senderFrame !== null && event.senderFrame === window()?.webContents.mainFrame
 
   ipcMain.handle('app', (event, method: string, args: unknown[]) =>
-    respond(async () => {
-      await ready
-      if (!trusted(event) || !APP_METHODS.has(method)) throw new Error(`Unknown call: ${method}`)
-      return (api as unknown as Record<string, (...a: unknown[]) => unknown>)[method]!(...args)
-    })
+    answer(method, APP_METHODS, event, () => (api as unknown as Methods)[method]!(...args))
   )
   ipcMain.handle('repo', (event, path: string, method: string, args: unknown[]) =>
-    respond(() => {
-      if (!trusted(event) || !REPO_METHODS.has(method)) throw new Error(`Unknown call: ${method}`)
+    answer(method, REPO_METHODS, event, () => {
       const entry = open.get(path)
       if (!entry) throw new Error('This repository is not open')
-      return (entry.repo as unknown as Record<string, (...a: unknown[]) => unknown>)[method]!(...args)
+      return (entry.repo as unknown as Methods)[method]!(...args)
     })
   )
 
-  return () => {
-    clone?.abort()
-    for (const { watcher } of open.values()) watcher.close()
-    open.clear()
+  return {
+    prepare(path) {
+      void environment.readable
+        .then(() => openAt(path))
+        .then(({ repo }) => repo.prepare())
+        // The interface opens it again and shows what is wrong.
+        .catch(() => {})
+    },
+    refresh() {
+      for (const path of open.keys()) emit('repo-changed', { path, kind: 'refs' })
+    },
+    async dispose() {
+      clone?.abort()
+      for (const { watcher } of open.values()) watcher.close()
+      await Promise.all([...[...open.values()].map(({ repo }) => repo), ...finishing.values()].map((repo) => repo.idle()))
+    }
   }
 }

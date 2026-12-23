@@ -4,6 +4,7 @@ import type {
   ConflictCode,
   FileChange,
   FileStatus,
+  HeadInfo,
   ReflogEntry,
   RefInfo,
   RemoteInfo,
@@ -14,7 +15,10 @@ import type {
 } from '../../shared/types'
 
 export const LOG_FORMAT = '%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%s'
-const LOG_FIELDS = 8
+export const LOG_FIELDS = 8
+/** Adds the committer's email address and the whole message. */
+export const DETAIL_FORMAT = `${LOG_FORMAT}%x00%ce%x00%B`
+export const DETAIL_FIELDS = 10
 
 export function parseCommitFields(fields: string[]): Commit {
   return {
@@ -39,17 +43,15 @@ export function parseLog(output: string): Commit[] {
   return commits
 }
 
+/** Fields that git can list without opening any objects. */
+export const REF_LIST_FORMAT = ['%(refname)', '%(objectname)', '%(upstream)', '%(symref)', '%(worktreepath)'].join('%00')
 export const REF_FORMAT = [
-  '%(refname)',
+  REF_LIST_FORMAT,
   '%(objecttype)',
-  '%(objectname)',
   '%(*objecttype)',
   '%(*objectname)',
-  '%(upstream)',
   '%(upstream:track)',
-  '%(creatordate:unix)',
-  '%(symref)',
-  '%(worktreepath)'
+  '%(creatordate:unix)'
 ].join('%00')
 
 export function parseRefs(output: string, remotes: string[]): RefInfo[] {
@@ -58,34 +60,30 @@ export function parseRefs(output: string, remotes: string[]): RefInfo[] {
   const names = remotes.toSorted((a, b) => b.length - a.length)
   for (const line of output.split('\n')) {
     if (!line) continue
-    const f = line.split('\0')
-    const full = f[0]!
-    const isCommit = f[1] === 'commit' || f[3] === 'commit'
-    if (!isCommit || f[8]) continue
-    const sha = f[3] === 'commit' ? f[4]! : f[2]!
-    const track = f[6] ?? ''
+    const [full, object, upstream, symref, worktree, type, peeledType, peeled, track, date] = line.split('\0') as string[] & { length: 10 }
+    if (symref || (type !== 'commit' && peeledType !== 'commit')) continue
     const base = {
-      full,
-      sha,
-      ahead: Number(/ahead (\d+)/.exec(track)?.[1] ?? 0),
-      behind: Number(/behind (\d+)/.exec(track)?.[1] ?? 0),
-      date: Number(f[7]) || 0
+      full: full!,
+      sha: peeledType === 'commit' ? peeled! : object!,
+      ahead: Number(/ahead (\d+)/.exec(track!)?.[1] ?? 0),
+      behind: Number(/behind (\d+)/.exec(track!)?.[1] ?? 0),
+      date: Number(date) || 0
     }
-    if (full.startsWith('refs/heads/')) {
+    if (base.full.startsWith('refs/heads/')) {
       refs.push({
         ...base,
         kind: 'local',
-        name: full.slice(11),
-        ...(f[5] && { upstream: f[5].replace(/^refs\/(remotes|heads)\//, '') }),
-        ...(track.includes('gone') && { upstreamGone: true }),
-        ...(f[9] && { worktree: f[9] })
+        name: base.full.slice(11),
+        ...(upstream && { upstream: upstream.replace(/^refs\/(remotes|heads)\//, '') }),
+        ...(track!.includes('gone') && { upstreamGone: true }),
+        ...(worktree && { worktree })
       })
-    } else if (full.startsWith('refs/remotes/')) {
-      const name = full.slice(13)
+    } else if (base.full.startsWith('refs/remotes/')) {
+      const name = base.full.slice(13)
       const remote = names.find((r) => name.startsWith(`${r}/`)) ?? name.split('/')[0]!
       refs.push({ ...base, kind: 'remote', name, remote })
-    } else if (full.startsWith('refs/tags/')) {
-      refs.push({ ...base, kind: 'tag', name: full.slice(10) })
+    } else if (base.full.startsWith('refs/tags/')) {
+      refs.push({ ...base, kind: 'tag', name: base.full.slice(10) })
     }
   }
   return refs
@@ -154,6 +152,15 @@ export function parseSubmodules(output: string): SubmoduleInfo[] {
 
 const renamed = (code: string | undefined): boolean => code === 'R' || code === 'C'
 
+/** Reads the branch headers of `git status --porcelain=v2 -z --branch`. */
+export function parseHead(output: string): HeadInfo {
+  const header = (name: string): string => new RegExp(`(?:^|\\0)# branch\\.${name} ([^\\0]*)`).exec(output)?.[1] ?? ''
+  const sha = header('oid')
+  const branch = header('head')
+  const detached = branch === '(detached)'
+  return { sha: sha === '(initial)' ? null : sha, branch: detached ? null : branch, detached }
+}
+
 /** Parses `git status --porcelain=v2 -z`. */
 export function parseStatus(output: string): WorkingStatus {
   const status: WorkingStatus = { staged: [], unstaged: [], conflicts: [] }
@@ -184,35 +191,29 @@ export function parseStatus(output: string): WorkingStatus {
   return status
 }
 
-/** Combines `--name-status -z` and `--numstat -z` output for the same diff. */
-export function parseFileChanges(nameStatus: string, numstat: string): FileChange[] {
-  const files: FileChange[] = []
-  const names = nameStatus.split('\0')
-  for (let i = 0; i < names.length - 1; ) {
-    const code = names[i++]!
-    const status = code[0] as FileStatus
-    if (status === 'R' || status === 'C') {
-      const oldPath = names[i++]!
-      files.push({ status, oldPath, path: names[i++]! })
-    } else files.push({ status, path: names[i++]! })
-  }
-
-  const counts = new Map<string, { additions?: number; deletions?: number; binary?: boolean }>()
-  const stats = numstat.split('\0')
-  for (let i = 0; i < stats.length; i++) {
-    const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(stats[i]!)
-    if (!match) continue
-    let path = match[3]!
-    if (!path) {
-      path = stats[i + 2]!
-      i += 2
+/** Parses the records of `--raw --numstat -z`, which lists every file twice: how it changed, then how much. */
+export function parseFileChanges(records: string[]): FileChange[] {
+  const files = new Map<string, FileChange>()
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i]!
+    const change = /^\n?:\S+ \S+ \S+ \S+ ([A-Z])\d*$/.exec(record)
+    if (change) {
+      const status = change[1] as FileStatus
+      const oldPath = renamed(status) ? records[++i]! : undefined
+      const path = records[++i]!
+      files.set(path, { path, status, ...(oldPath !== undefined && { oldPath }) })
+      continue
     }
-    counts.set(
-      path,
-      match[1] === '-' ? { binary: true } : { additions: Number(match[1]), deletions: Number(match[2]) }
-    )
+    const counts = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(record)
+    if (!counts) continue
+    // A renamed file has its two names in records of their own.
+    if (!counts[3]) i += 2
+    const file = files.get(counts[3] || records[i]!)
+    if (!file) continue
+    if (counts[1] === '-') file.binary = true
+    else Object.assign(file, { additions: Number(counts[1]), deletions: Number(counts[2]) })
   }
-  return files.map((file) => ({ ...file, ...counts.get(file.path) }))
+  return [...files.values()]
 }
 
 export function parseBlame(output: string): BlameLine[] {

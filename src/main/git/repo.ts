@@ -1,37 +1,33 @@
-import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { isUtf8 } from 'node:buffer'
+import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
 import type { CommitInput, PushInput, RepoApi, Resolution, StashInput } from '../../shared/ipc'
-import type {
-  DiffOptions,
-  DiffSource,
-  GitErrorCode,
-  GitIdentity,
-  LogQuery,
-  MergeMode,
-  PullMode,
-  RebaseStep,
-  RepoSnapshot,
-  ResetMode
-} from '../../shared/types'
-import { GitError, runGit, safeRef, type RunOptions, type RunResult } from './exec'
-import { Journal, type HeadMode, type RefState } from './journal'
 import {
-  inside,
-  readBlame,
-  readCommit,
-  readConflict,
-  readDiff,
-  readFileHistory,
-  readMeta,
-  readRangeFiles,
-  readRebaseCandidates,
-  readReflog,
-  readSnapshot,
-  readStatus,
-  searchCommits,
-  type RepoPaths
-} from './reads'
+  FIRST_PAGE,
+  type BranchTip,
+  type DiffOptions,
+  type DiffSource,
+  type GitIdentity,
+  type LogQuery,
+  type MergeMode,
+  type OperationKind,
+  type PullMode,
+  type RebaseStep,
+  type RepoSnapshot,
+  type ResetMode,
+  type UndoResult,
+  type Versions
+} from '../../shared/types'
+import { readCommit, readDiff, readPatch, readRangeFiles, readSignature } from './changes'
+import { conflictedPaths, readConflict, readSides } from './conflict'
+import { GitError, gitError, runGit, safeRef, type RunResult } from './exec'
+import { readBlame, readFileHistory, readHeadMessage, readRebaseCandidates, readReflog, searchCommits } from './history'
+import { sameFiles, sameRefs, type FileBackup } from './journal'
+import { inside, type RepoPaths } from './paths'
+import { writeRebasePlan } from './rebase-plan'
+import { KEEP_HASHES, cleanMessage, restoreComments, skipMessage } from './resume'
+import { StateReader } from './state'
+import { Writer } from './writer'
 
 export interface RepoHost {
   /** Moves a file to the system trash. */
@@ -41,100 +37,63 @@ export interface RepoHost {
 
 /** Stops a background fetch whose connection died, so that later ones can run. */
 const BACKGROUND_LIMIT = 5 * 60_000
-/** How long the user's own network commands wait for a background fetch. */
-const BACKGROUND_WAIT = 5_000
 /** Turns off our password dialog and the windows of Git Credential Manager. */
 const NO_PROMPTS = { GITGRAPH_ASKPASS_SOCKET: '', GCM_INTERACTIVE: 'never' }
 
 const PATHS_FROM_STDIN = ['--pathspec-from-file=-', '--pathspec-file-nul']
 
-function gitError(message: string, code: GitErrorCode = 'unknown'): GitError {
-  return new GitError({ message, stderr: '', command: '', code })
+function fail(message: string): never {
+  throw gitError(message)
 }
 
-/** Quotes a path for the shell that git runs editors and `exec` lines with. */
-const quote = (path: string): string => `'${path.replace(/\\/g, '/').replace(/'/g, `'\\''`)}'`
+/** How a commit, branch or tag is called in the names of steps. */
+const short = (ref: string): string =>
+  /^[0-9a-f]{40,64}$/.test(ref) ? ref.slice(0, 7) : ref.replace(/^refs\/(heads|remotes|tags)\//, '')
 
-const short = (sha: string): string => (/^[0-9a-f]{40,64}$/.test(sha) ? sha.slice(0, 7) : sha)
+/** What a hard reset would otherwise lose. */
+interface Rescued {
+  /** Uncommitted changes, as a commit that no branch leads to. Empty when there were none. */
+  changes: string
+  /** Files that git did not track, and that the reset replaced. */
+  files: FileBackup[]
+}
 
-export class Repo implements RepoApi {
-  private queue: Promise<unknown> = Promise.resolve()
-  private readonly journal: Journal
-  /** State from before a merge, rebase or pick that stopped on conflicts. */
-  private pending: { label: string; before: RefState } | null = null
+export class Repo extends Writer implements RepoApi {
   private searchAbort: AbortController | null = null
-  private background: Promise<void> | null = null
+  private readonly state: StateReader
+  /** The first snapshot, when it was started before the interface asked for it. */
+  private prepared: Promise<RepoSnapshot> | null = null
+  private asked = false
 
   constructor(
-    readonly paths: RepoPaths,
+    paths: RepoPaths,
     private readonly host: RepoHost
   ) {
-    this.journal = new Journal(paths.root)
-  }
-
-  private get cwd(): string {
-    return this.paths.root
-  }
-
-  private git(args: string[], options: Partial<RunOptions> = {}): Promise<RunResult> {
-    return runGit(args, { cwd: this.cwd, write: true, ...options })
-  }
-
-  private async remote(args: string[]): Promise<RunResult> {
-    // When two fetches update the same branch at once, one of them fails.
-    if (this.background) await Promise.race([this.background, sleep(BACKGROUND_WAIT, undefined, { ref: false })])
-    return this.git(args, { onProgress: (line) => this.host.progress(line) })
-  }
-
-  /** Runs writes one after another. */
-  private enqueue<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.queue.then(work, work)
-    this.queue = run.catch(() => {})
-    return run
-  }
-
-  private async operationInProgress(): Promise<boolean> {
-    return (await readMeta(this.paths)).operation !== null
-  }
-
-  /** Runs a write and records how to undo it. */
-  private track(label: string, mode: HeadMode, work: () => Promise<unknown>): Promise<void> {
-    return this.enqueue(async () => {
-      const before = await this.journal.capture()
-      try {
-        await work()
-      } catch (error) {
-        if (await this.operationInProgress()) this.pending = { label, before }
-        else await this.record(label, before, mode)
-        throw error
-      }
-      if (await this.operationInProgress()) this.pending = { label, before }
-      else await this.record(label, before, mode)
-    })
-  }
-
-  private async record(label: string, before: RefState, mode: HeadMode): Promise<void> {
-    const after = await this.journal.capture()
-    const same =
-      before.branch === after.branch &&
-      before.sha === after.sha &&
-      before.refs.size === after.refs.size &&
-      [...before.refs].every(([ref, sha]) => after.refs.get(ref) === sha)
-    if (!same) this.journal.push(this.journal.refEntry(label, before, after, mode))
+    super(paths, (text) => host.progress(text))
+    this.state = new StateReader(paths, () => this.journal.next)
   }
 
   // ---- Reads -------------------------------------------------------------------------------------
 
-  async snapshot(query: LogQuery, knownKey: string | null): Promise<RepoSnapshot> {
-    const snapshot = await readSnapshot(this.paths, query, knownKey)
-    return {
-      ...snapshot,
-      meta: { ...snapshot.meta, undo: this.journal.undoLabel, redo: this.journal.redoLabel }
-    }
+  /** Starts reading what the interface asks for first, so that the answer is there sooner. */
+  prepare(): void {
+    if (this.asked) return
+    this.prepared = this.state.read(FIRST_PAGE, null)
+    this.prepared.catch(() => {})
   }
 
-  status = () => readStatus(this.cwd)
-  commitDetails = (sha: string) => readCommit(this.cwd, sha)
+  snapshot(query: LogQuery, known: Versions | null): Promise<RepoSnapshot> {
+    const { prepared } = this
+    this.prepared = null
+    this.asked = true
+    if (prepared && !known && JSON.stringify(query) === JSON.stringify(FIRST_PAGE)) return prepared
+    return this.state.read(query, known)
+  }
+
+  status = (known: number) => this.state.readStatus(known)
+  commitsFrom = (ends: string[], limit: number) => this.state.readPage(ends, limit)
+  commitDetails = (sha: string) => readCommit(this.cwd, sha, this.state.isStash)
+  signature = (sha: string) => readSignature(this.cwd, sha)
   rangeFiles = (from: string, to: string) => readRangeFiles(this.cwd, from, to)
   diff = (source: DiffSource, options: DiffOptions) => readDiff(this.cwd, source, options)
   blame = (path: string, rev: string | null) => readBlame(this.cwd, path, rev)
@@ -142,21 +101,21 @@ export class Repo implements RepoApi {
   reflog = () => readReflog(this.cwd)
   conflict = (path: string) => readConflict(this.cwd, path)
   rebaseCandidates = (base: string) => readRebaseCandidates(this.cwd, base)
+  headMessage = () => readHeadMessage(this.cwd)
+  
+  async exportPatch(sha: string): Promise<Uint8Array> {
+    if (await this.isMerge(sha)) fail('A merge has no patch of its own. Export the commits that were merged instead.')
+    return readPatch(this.cwd, sha)
+  }
 
   search(query: string): Promise<string[]> {
     this.searchAbort?.abort()
     this.searchAbort = new AbortController()
-    return searchCommits(this.cwd, query, this.searchAbort.signal)
-  }
-
-  async headMessage(): Promise<string> {
-    return (await runGit(['log', '-1', '--format=%B'], { cwd: this.cwd })).stdout.trim()
+    return searchCommits(this.cwd, query, [...this.state.knownStashes], this.searchAbort.signal)
   }
 
   async identity(): Promise<GitIdentity> {
-    const read = async (key: string): Promise<string> =>
-      (await runGit(['config', '--get', key], { cwd: this.cwd, okCodes: [0, 1] })).stdout.trim()
-    const [name, email] = await Promise.all([read('user.name'), read('user.email')])
+    const [name, email] = await Promise.all([this.config('user.name'), this.config('user.email')])
     return { name, email }
   }
 
@@ -177,8 +136,15 @@ export class Repo implements RepoApi {
     if (paths.length) await this.enqueue(() => this.onPaths(['add', '-A'], paths))
   }
 
+  /** Everything except files with conflicts. Staging one of those would mark it as resolved. */
+  private async allButConflicts(args: string[]): Promise<void> {
+    const conflicts = await conflictedPaths(this.cwd)
+    const input = ['.', ...conflicts.map((path) => `:(exclude,literal)${path}`)].join('\0')
+    await this.git([...args, ...PATHS_FROM_STDIN], { input, globs: true })
+  }
+
   async stageAll(): Promise<void> {
-    await this.enqueue(() => this.git(['add', '-A']))
+    await this.enqueue(() => this.allButConflicts(['add', '-A']))
   }
 
   async unstage(paths: string[]): Promise<void> {
@@ -186,23 +152,45 @@ export class Repo implements RepoApi {
   }
 
   async unstageAll(): Promise<void> {
-    await this.enqueue(() => this.git(['reset', '-q']))
+    // Without paths, this would also end a merge that is in progress.
+    await this.enqueue(() => this.allButConflicts(['reset', '-q']))
   }
 
   applyPatch(patch: string, target: 'stage' | 'unstage' | 'discard', path: string): Promise<void> {
     const flags = { stage: ['--cached'], unstage: ['--cached', '--reverse'], discard: ['--reverse'] }[target]
-    const apply = (): Promise<unknown> =>
-      this.git(['apply', '--whitespace=nowarn', ...flags, '-'], { input: patch })
-    if (target !== 'discard') return this.enqueue(async () => void (await apply()))
+    const apply = async (): Promise<void> => {
+      // This stands for bytes that could not be read as text. Writing it back would damage the file.
+      if (patch.includes('\uFFFD') && !(await this.isText(path))) {
+        fail('This file is not UTF-8 text, so it can only be staged or discarded as a whole.')
+      }
+      await this.git(['apply', '--whitespace=nowarn', ...flags, '-'], { input: patch })
+    }
+    if (target !== 'discard') return this.enqueue(apply)
     return this.withBackup(`Discard changes in ${path}`, [path], apply)
   }
 
+  /** Whether both the staged and the current version of a file are UTF-8. */
+  private async isText(path: string): Promise<boolean> {
+    const [staged, current] = await Promise.all([
+      runGit(['cat-file', 'blob', `:0:${path}`], { cwd: this.cwd, okCodes: [0, 128] }),
+      readFile(inside(this.cwd, path)).catch(() => Buffer.alloc(0))
+    ])
+    return isUtf8(staged.buffer) && isUtf8(current)
+  }
+
+  /** Runs a change to files that are not committed, and records how to undo it. */
   private withBackup(label: string, paths: string[], work: () => Promise<unknown>): Promise<void> {
     return this.enqueue(async () => {
       const before = await this.journal.backup(paths)
-      await work()
-      const after = await this.journal.backup(before.map((f) => f.path))
-      if (before.length) this.journal.push(this.journal.fileEntry(label, before, after))
+      const folder = before.find((file) => file.kind === 'folder')
+      if (folder) fail(`${folder.path} is a submodule. Open it in a tab to discard changes in it.`)
+      try {
+        await work()
+      } finally {
+        // Git can stop half way, so record whatever has changed.
+        const after = await this.journal.backup(paths)
+        if (!sameFiles(before, after)) this.journal.push(this.journal.fileEntry(label, before, after))
+      }
     })
   }
 
@@ -224,7 +212,7 @@ export class Repo implements RepoApi {
   }
 
   restoreFile(sha: string, path: string): Promise<void> {
-    return this.withBackup(`Restore ${path}`, [path], () => this.git(['checkout', safeRef(sha), '--', path]))
+    return this.withBackup(`Restore ${path}`, [path], () => this.git(['restore', `--source=${safeRef(sha)}`, '--worktree', '--', path]))
   }
 
   commit({ message, amend, noVerify }: CommitInput): Promise<void> {
@@ -233,6 +221,9 @@ export class Repo implements RepoApi {
     if (noVerify) args.push('--no-verify')
     const label = `${amend ? 'Amend' : 'Commit'} "${message.split('\n')[0]}"`
     return this.track(label, 'soft', async () => {
+      if (amend && (await this.ask(['rev-parse', 'HEAD'])) !== amend) {
+        fail('There is a newer commit than the one you started to amend. Nothing was changed.')
+      }
       // Git refuses to amend a commit that is already empty, even to change only its message.
       if (amend && (await this.git(['diff-tree', '--root', '--no-commit-id', '--name-only', 'HEAD'])).stdout.trim() === '') {
         args.push('--allow-empty')
@@ -247,12 +238,13 @@ export class Repo implements RepoApi {
     return this.track(label, 'keep', async () => {
       if (changes === 'keep') return void (await this.git(args))
       const message = `GitGraph: before ${label.toLowerCase()}`
-      const { stdout } = await this.git(['stash', 'push', '-u', '-m', message])
-      const stashed = !stdout.includes('No local changes')
+      const [last] = await this.stashList()
+      await this.git(['stash', 'push', '-u', '-m', message])
+      const [stash] = await this.stashList()
       try {
         await this.git(args)
       } finally {
-        if (stashed) await this.git(['stash', 'pop'])
+        if (stash && stash !== last) await this.popStash('pop', stash)
       }
     })
   }
@@ -276,9 +268,16 @@ export class Repo implements RepoApi {
   }
 
   renameBranch(from: string, to: string): Promise<void> {
-    return this.track(`Rename ${from} to ${to}`, 'keep', () =>
-      this.git(['branch', '-m', safeRef(from), safeRef(to)])
-    )
+    return this.enqueue(async () => {
+      const move = async (a: string, b: string): Promise<void> => {
+        const taken = await this.ask(['for-each-ref', '--format=%(refname)', `refs/heads/${b}`])
+        // On most Macs and on Windows, `Topic` and `topic` are the same file, which only force gets past.
+        const force = a.toLowerCase() === b.toLowerCase() && taken !== `refs/heads/${b}`
+        await this.git(['branch', force ? '-M' : '-m', safeRef(a), safeRef(b)])
+      }
+      await move(from, to)
+      this.journal.push({ label: `Rename ${from} to ${to}`, undo: () => move(to, from), redo: () => move(from, to) })
+    })
   }
 
   deleteBranch(name: string, force: boolean): Promise<void> {
@@ -296,76 +295,65 @@ export class Repo implements RepoApi {
     await this.enqueue(() => this.git(['branch', flag, safeRef(branch)]))
   }
 
+  /** Name of the branch that is checked out, or an empty string. */
+  private async currentBranch(): Promise<string> {
+    // The short name is a different one when a tag has the same name.
+    return (await this.ask(['symbolic-ref', '-q', 'HEAD'], [0, 1])).replace('refs/heads/', '')
+  }
+
   private async ensureOn(branch: string): Promise<void> {
-    const { stdout } = await runGit(['symbolic-ref', '-q', '--short', 'HEAD'], { cwd: this.cwd, okCodes: [0, 1] })
-    if (branch !== 'HEAD' && stdout.trim() !== branch) await this.git(['checkout', safeRef(branch), '--'])
+    if (branch !== 'HEAD' && (await this.currentBranch()) !== branch) await this.git(['checkout', safeRef(branch), '--'])
+  }
+
+  /** Git prefers a tag over a branch with the same name. The interface gives tags their full name. */
+  private async exact(name: string): Promise<string> {
+    const found = await this.ask(['for-each-ref', '--format=%(refname)', `refs/heads/${name}`, `refs/tags/${name}`])
+    return found.split('\n').length > 1 ? `refs/heads/${name}` : safeRef(name)
+  }
+
+  /** Git succeeds even when the changes it had put aside do not fit any more, and only mentions it. */
+  private checkAutostash({ stdout, stderr }: RunResult): void {
+    if (/autostash resulted in conflicts/i.test(stdout + stderr)) {
+      fail('That worked, but your uncommitted changes did not fit on top. They are in the stash list.')
+    }
   }
 
   merge(source: string, target: string, mode: MergeMode): Promise<void> {
     const flags = mode === 'default' ? [] : [`--${mode}`]
     return this.track(`Merge ${short(source)}`, 'keep', async () => {
       await this.ensureOn(target)
-      await this.git(['merge', '--no-edit', ...flags, safeRef(source)])
+      await this.git(['merge', '--no-edit', ...flags, await this.exact(source)])
     })
   }
 
   fastForward(branch: string, to: string): Promise<void> {
     return this.track(`Fast-forward ${branch}`, 'keep', async () => {
-      const head = await runGit(['symbolic-ref', '-q', '--short', 'HEAD'], { cwd: this.cwd, okCodes: [0, 1] })
-      if (head.stdout.trim() === branch) await this.git(['merge', '--ff-only', safeRef(to)])
-      else await this.git(['fetch', '.', `${safeRef(to)}:refs/heads/${branch}`])
+      if ((await this.currentBranch()) === branch) await this.git(['merge', '--ff-only', await this.exact(to)])
+      else await this.git(['fetch', '.', `${await this.exact(to)}:refs/heads/${branch}`])
     })
   }
 
   rebase(onto: string, branch: string): Promise<void> {
     return this.track(`Rebase onto ${short(onto)}`, 'keep', async () => {
       await this.ensureOn(branch)
-      await this.git(['rebase', '--autostash', safeRef(onto)])
+      this.checkAutostash(await this.git(['rebase', '--autostash', await this.exact(onto)]))
     })
   }
 
-  rebaseInteractive(base: string, steps: RebaseStep[]): Promise<void> {
+  rebaseInteractive(base: string, steps: RebaseStep[], tip: BranchTip): Promise<void> {
     return this.track('Interactive rebase', 'keep', async () => {
-      const dir = join(this.paths.gitDir, 'gitgraph')
-      await rm(dir, { recursive: true, force: true })
-      await mkdir(dir, { recursive: true })
-
-      const todo: string[] = []
-      let files = 0
-      let message: string | null = null
-      // Messages are applied by amending after the commit is made, which needs no editor.
-      const flush = async (): Promise<void> => {
-        if (message === null) return
-        const file = join(dir, `message-${files++}`)
-        await writeFile(file, `${message.trim()}\n`)
-        todo.push(`exec git commit --amend --no-verify -q -F ${quote(file)}`)
-        message = null
+      // The messages of a rebase that is under way are in the same place.
+      if (this.operation) fail(`Finish or abort the ${this.operation} first`)
+      const [branch, sha] = await Promise.all([this.currentBranch(), this.ask(['rev-parse', 'HEAD'])])
+      if (branch !== (tip.branch ?? '') || sha !== tip.sha) {
+        fail(`${tip.branch ?? 'HEAD'} has changed since you planned this rebase. Nothing was changed.`)
       }
-      let started = false
-      for (const step of steps) {
-        const sha = safeRef(step.sha)
-        if (step.action === 'drop') {
-          todo.push(`drop ${sha}`)
-          continue
-        }
-        if (step.action === 'squash' || step.action === 'fixup') {
-          if (!started) throw gitError('The first commit cannot be squashed. There is nothing before it.')
-          todo.push(`fixup ${sha}`)
-          if (step.action === 'squash') message = step.message ?? message
-          continue
-        }
-        await flush()
-        started = true
-        todo.push(`${step.action === 'edit' ? 'edit' : 'pick'} ${sha}`)
-        if (step.action === 'reword') message = step.message ?? null
-      }
-      await flush()
-
-      const plan = join(dir, 'todo')
-      await writeFile(plan, `${todo.join('\n')}\n`)
-      await this.git(
-        ['-c', 'rebase.missingCommitsCheck=ignore', 'rebase', '-i', '--autostash', '--no-autosquash', safeRef(base)],
-        { env: { GIT_SEQUENCE_EDITOR: `cp ${quote(plan)}` } }
+      const editor = await writeRebasePlan(join(this.paths.gitDir, 'gitgraph'), steps)
+      this.checkAutostash(
+        await this.git(
+          ['-c', 'rebase.missingCommitsCheck=ignore', 'rebase', '-i', '--autostash', '--no-autosquash', safeRef(base)],
+          { env: { GIT_SEQUENCE_EDITOR: editor } }
+        )
       )
     })
   }
@@ -373,8 +361,7 @@ export class Repo implements RepoApi {
   // ---- Commits -----------------------------------------------------------------------------------
 
   private async isMerge(sha: string): Promise<boolean> {
-    const { stdout } = await runGit(['rev-list', '--parents', '-n', '1', safeRef(sha)], { cwd: this.cwd })
-    return stdout.trim().split(' ').length > 2
+    return (await this.ask(['rev-list', '--parents', '-n', '1', safeRef(sha)])).split(' ').length > 2
   }
 
   cherryPick(shas: string[], commit: boolean): Promise<void> {
@@ -397,102 +384,156 @@ export class Repo implements RepoApi {
   }
 
   reset(sha: string, mode: ResetMode): Promise<void> {
-    if (mode !== 'hard') {
-      return this.track(`Reset to ${short(sha)}`, mode, () => this.git(['reset', '-q', `--${mode}`, safeRef(sha)]))
-    }
-    return this.enqueue(async () => {
-      const before = await this.journal.capture()
-      // Keep uncommitted changes in a dangling commit so that undo can bring them back.
-      const wip = (await this.git(['stash', 'create'])).stdout.trim()
-      await this.git(['reset', '-q', '--hard', safeRef(sha)])
-      const after = await this.journal.capture()
-      const refs = this.journal.refEntry(`Hard reset to ${short(sha)}`, before, after, 'keep')
-      this.journal.push({
-        label: refs.label,
-        undo: async () => {
-          await refs.undo()
-          if (wip) await this.git(['stash', 'apply', '--index', wip])
-        },
-        redo: async () => {
-          if (wip) await this.git(['reset', '-q', '--hard'])
-          await refs.redo()
-        }
-      })
+    const target = safeRef(sha)
+    if (mode === 'soft') return this.track(`Reset to ${short(sha)}`, mode, () => this.git(['reset', '-q', '--soft', target]))
+    return this.enqueue(() => (mode === 'mixed' ? this.mixedReset(target) : this.hardReset(target)))
+  }
+
+  private async mixedReset(target: string): Promise<void> {
+    const before = await this.journal.capture()
+    // Remember what was staged. This fails while there are conflicts, and then it is not needed.
+    const staged = await this.ask(['write-tree']).catch(() => null)
+    const wasClean = await this.nothingStaged()
+    await this.git(['reset', '-q', '--mixed', target])
+    const after = await this.journal.capture()
+    if (sameRefs(before, after) && wasClean) return
+    const refs = this.journal.refEntry(`Reset to ${short(target)}`, before, after, 'mixed')
+    this.journal.push({
+      ...refs,
+      undo: async () => {
+        const untouched = await this.nothingStaged()
+        await refs.undo()
+        if (staged && untouched) await this.git(['read-tree', staged])
+      }
     })
+  }
+
+  private async nothingStaged(): Promise<boolean> {
+    return (await runGit(['diff', '--cached', '--quiet'], { cwd: this.cwd, okCodes: [0, 1, 128, 129] })).code === 0
+  }
+
+  private async hardReset(target: string): Promise<void> {
+    if ((await conflictedPaths(this.cwd)).length > 0) {
+      fail(`Some files have conflicts. Resolve them first, or abort the ${this.operation ?? 'operation'}.`)
+    }
+    const label = `Hard reset to ${short(target)}`
+    const before = await this.journal.capture()
+    const reset = async (): Promise<Rescued> => {
+      const files = (await this.journal.backup(await this.untrackedIn(target))).filter((file) => file.kind !== 'missing')
+      const changes = (await this.git(['stash', 'create'])).stdout.trim()
+      await this.git(['reset', '-q', '--hard', target])
+      return { changes, files }
+    }
+    let rescued = await reset()
+    const after = await this.journal.capture()
+    if (sameRefs(before, after) && !rescued.changes && rescued.files.length === 0) return
+    const refs = this.journal.refEntry(label, before, after, 'keep')
+    this.journal.push({
+      label,
+      undo: async () => {
+        await refs.undo()
+        await this.journal.putBack(rescued.files)
+        if (!rescued.changes) return
+        try {
+          await this.git(['stash', 'apply', '--index', rescued.changes])
+        } catch {
+          await this.git(['stash', 'store', '-m', `Changes from before: ${label}`, rescued.changes])
+          return 'The changes it had removed do not fit on top of what you have changed since. They are in the stash list.'
+        }
+      },
+      redo: async () => {
+        await this.journal.expectHead(before)
+        // There can be new changes since the undo.
+        rescued = await reset()
+      }
+    })
+  }
+
+  /** Files that a commit has and HEAD does not. When they exist, git does not know about them. */
+  private async untrackedIn(target: string): Promise<string[]> {
+    const hasHead = (await this.ask(['rev-parse', '-q', '--verify', 'HEAD'], [0, 1])) !== ''
+    const { stdout } = await runGit(
+      hasHead
+        ? ['diff', '--name-only', '-z', '--no-renames', '--diff-filter=A', 'HEAD', target]
+        : ['ls-tree', '-r', '--name-only', '-z', target],
+      { cwd: this.cwd }
+    )
+    return stdout.split('\0').filter(Boolean)
   }
 
   // ---- Operations in progress --------------------------------------------------------------------
 
-  private async finishPending(work: () => Promise<unknown>): Promise<void> {
-    await this.enqueue(async () => {
-      try {
-        await work()
-      } finally {
-        if (this.pending && !(await this.operationInProgress())) {
-          const { label, before } = this.pending
-          this.pending = null
-          await this.record(label, before, 'keep')
-        }
-      }
-    })
-  }
-
-  private async currentOperation(): Promise<'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'am'> {
-    const { operation } = await readMeta(this.paths)
-    if (!operation) throw gitError('There is no operation in progress')
-    return operation.kind
+  private requireOperation(): OperationKind {
+    return this.operation ?? fail('There is no operation in progress')
   }
 
   continueOperation(message: string | null): Promise<void> {
-    return this.finishPending(async () => {
-      const kind = await this.currentOperation()
+    return this.carryOn(async () => {
+      const kind = this.requireOperation()
+      const { gitDir } = this.paths
       if (kind === 'merge') {
-        await (message ? this.git(['commit', '-F', '-'], { input: message }) : this.git(['commit', '--no-edit']))
-      } else await this.git([kind, '--continue'])
+        if (message) await this.git(['commit', '-F', '-'], { input: message })
+        else await this.git(['commit', '--no-edit', '--cleanup=strip'])
+        return
+      }
+      await cleanMessage(gitDir)
+      try {
+        this.checkAutostash(await this.git([...KEEP_HASHES, kind, '--continue']))
+      } finally {
+        await restoreComments(gitDir)
+      }
     })
   }
 
   skipOperation(): Promise<void> {
-    return this.finishPending(async () => {
-      const kind = await this.currentOperation()
-      if (kind === 'merge') throw gitError('A merge cannot be skipped. Abort it instead.')
-      await this.git([kind, '--skip'])
+    return this.carryOn(async () => {
+      const kind = this.requireOperation()
+      if (kind === 'merge') fail('A merge cannot be skipped. Abort it instead.')
+      if (kind === 'rebase') await skipMessage(this.paths.gitDir)
+      this.checkAutostash(await this.git([kind, '--skip']))
     })
   }
 
-  async abortOperation(): Promise<void> {
-    await this.enqueue(async () => {
-      await this.git([await this.currentOperation(), '--abort'])
-      this.pending = null
-    })
+  abortOperation(): Promise<void> {
+    return this.cancel(() => this.git([this.requireOperation(), '--abort']))
   }
 
   async resolve(path: string, resolution: Resolution): Promise<void> {
     await this.enqueue(async () => {
-      const full = inside(this.cwd, path)
-      if (resolution.kind === 'content') await writeFile(full, resolution.text)
-      if (resolution.kind === 'side') {
-        const conflict = await readConflict(this.cwd, path)
-        const exists = resolution.side === 'ours' ? conflict.hasOurs : conflict.hasTheirs
-        if (!exists) return void (await this.git(['rm', '-q', '-f', '--', path]))
-        await this.git(['checkout', `--${resolution.side}`, '--', path])
+      if (resolution.kind === 'side') return this.takeSide(path, resolution.side)
+      if (resolution.kind === 'as-is' && !resolution.withMarkers) {
+        const text = await readFile(inside(this.cwd, path), 'latin1').catch(() => '')
+        if (/^<{7} [\s\S]*^>{7} /m.test(text)) throw gitError(`${path} still has conflict markers`, 'conflict-markers')
       }
+      if (resolution.kind === 'content') await writeFile(inside(this.cwd, path), resolution.text)
       await this.git(['add', '-A', '--', path])
     })
+  }
+
+  private async takeSide(path: string, name: 'ours' | 'theirs'): Promise<void> {
+    const sides = await readSides(this.cwd, path)
+    const side = sides[name]
+    if (sides.kind === 'submodule' && side?.mode !== '100644') {
+      // The folder of a submodule is left as it is. It can have work in it that is not committed.
+      await this.git(side ? ['update-index', '--cacheinfo', `${side.mode},${side.object},${path}`] : ['rm', '-q', '--cached', '--', path])
+      return
+    }
+    if (!side) return void (await this.git(['rm', '-q', '-f', '--', path]))
+    await this.git(['checkout', `--${name}`, '--', path])
+    await this.git(['add', '-A', '--', path])
   }
 
   // ---- Tags --------------------------------------------------------------------------------------
 
   createTag(name: string, sha: string, message: string): Promise<void> {
-    return this.track(`Create tag ${name}`, 'keep', () =>
-      message.trim()
-        ? this.git(['tag', '-a', '-F', '-', safeRef(name), safeRef(sha)], { input: message })
-        : this.git(['tag', safeRef(name), safeRef(sha)])
-    )
+    const args = message.trim() ? ['tag', '-a', '--cleanup=whitespace', '-F', '-'] : ['tag']
+    return this.track(`Create tag ${name}`, 'keep', () => this.git([...args, safeRef(name), safeRef(sha)], { input: message }), {
+      tags: true
+    })
   }
 
   deleteTag(name: string): Promise<void> {
-    return this.track(`Delete tag ${name}`, 'keep', () => this.git(['tag', '-d', safeRef(name)]))
+    return this.track(`Delete tag ${name}`, 'keep', () => this.git(['tag', '-d', safeRef(name)]), { tags: true })
   }
 
   async pushTag(remote: string, name: string): Promise<void> {
@@ -506,14 +547,13 @@ export class Repo implements RepoApi {
   // ---- Stashes -----------------------------------------------------------------------------------
 
   private async stashList(): Promise<string[]> {
-    const { stdout } = await runGit(['stash', 'list', '--format=%H'], { cwd: this.cwd })
-    return stdout.split('\n').filter(Boolean)
+    return (await this.ask(['stash', 'list', '--format=%H'])).split('\n').filter(Boolean)
   }
 
   /** Stash positions shift, so look the entry up by its commit each time. */
   private async stashRef(sha: string): Promise<string> {
     const index = (await this.stashList()).indexOf(sha)
-    if (index === -1) throw gitError('That stash no longer exists')
+    if (index === -1) fail('That stash no longer exists')
     return `stash@{${index}}`
   }
 
@@ -535,19 +575,20 @@ export class Repo implements RepoApi {
       if (keepIndex) args.push('--keep-index')
       if (message.trim()) args.push('-m', message.trim())
       if (paths?.length) args.push('--', ...paths)
-      const before = await this.stashList()
-      await this.git(args)
-      const sha = (await this.stashList())[0]
-      if (!sha || sha === before[0]) throw gitError('There are no changes to stash')
-      let current = sha
+      const push = async (): Promise<string> => {
+        const [last] = await this.stashList()
+        await this.git(args)
+        const [sha] = await this.stashList()
+        return sha && sha !== last ? sha : fail('There are no changes to stash')
+      }
+      let current = await push()
       if (keepIndex) return
       this.journal.push({
         label: 'Stash changes',
         stash: () => current,
         undo: () => this.popStash('pop', current),
         redo: async () => {
-          await this.git(args)
-          current = (await this.stashList())[0] ?? current
+          current = await push()
         }
       })
     })
@@ -562,8 +603,8 @@ export class Repo implements RepoApi {
 
   stashDrop(sha: string): Promise<void> {
     return this.enqueue(async () => {
-      const { stdout } = await runGit(['stash', 'list', '--format=%H%x00%gs'], { cwd: this.cwd })
-      const message = stdout.split('\n').find((line) => line.startsWith(sha))?.split('\0')[1] ?? 'Restored stash'
+      const list = await this.ask(['stash', 'list', '--format=%H%x00%gs'])
+      const message = list.split('\n').find((line) => line.startsWith(sha))?.split('\0')[1] ?? 'Restored stash'
       const drop = async (): Promise<void> => void (await this.git(['stash', 'drop', await this.stashRef(sha)]))
       await drop()
       this.journal.push({
@@ -596,7 +637,7 @@ export class Repo implements RepoApi {
     const flags = { 'ff-only': ['--ff-only'], merge: ['--no-rebase', '--no-edit'], rebase: ['--rebase', '--autostash'] }[
       mode
     ]
-    return this.track('Pull', 'keep', () => this.remote(['pull', '--progress', ...flags]))
+    return this.track('Pull', 'keep', async () => this.checkAutostash(await this.remote(['pull', '--progress', ...flags])))
   }
 
   async push({ branch, force, publish }: PushInput): Promise<void> {
@@ -609,11 +650,17 @@ export class Repo implements RepoApi {
         await this.remote(['push', '--progress', ...flags, '-u', safeRef(publish.remote), target])
         return
       }
-      const read = async (key: string): Promise<string> =>
-        (await runGit(['config', '--get', `branch.${branch}.${key}`], { cwd: this.cwd, okCodes: [0, 1] })).stdout.trim()
-      const [remote, merge] = await Promise.all([read('remote'), read('merge')])
+      const [remote, merge, ownPush, defaultPush] = await Promise.all([
+        this.config(`branch.${branch}.remote`),
+        this.config(`branch.${branch}.merge`),
+        this.config(`branch.${branch}.pushRemote`),
+        this.config('remote.pushDefault')
+      ])
       if (!remote || remote === '.' || !merge) throw gitError(`${branch} has no upstream branch`, 'no-upstream')
-      await this.remote(['push', '--progress', ...flags, safeRef(remote), `refs/heads/${branch}:${merge}`])
+      // People who work on a fork pull from one remote and push to another, under the same name.
+      const target = ownPush || defaultPush || remote
+      const name = target === remote ? merge : `refs/heads/${branch}`
+      await this.remote(['push', '--progress', ...flags, safeRef(target), `refs/heads/${branch}:${name}`])
     })
   }
 
@@ -649,21 +696,19 @@ export class Repo implements RepoApi {
     )
   }
 
-  async patchText(sha: string): Promise<string> {
-    return (await runGit(['format-patch', '-1', '--stdout', safeRef(sha)], { cwd: this.cwd })).stdout
-  }
-
   async applyPatchFile(file: string): Promise<void> {
-    const text = await readFile(file, 'utf8')
-    const mailbox = /^From [0-9a-f]{40,64} /.test(text)
-    await this.track('Apply patch', 'keep', () => this.git(mailbox ? ['am', '--3way', file] : ['apply', '--3way', file]))
+    const start = (await readFile(file, 'latin1')).slice(0, 200)
+    const mailbox = /^From [0-9a-f]{40,64} [^\n]*/.exec(start)?.[0]
+    // Keep the line endings of the files, unless the patch itself was saved with Windows ones.
+    const args = mailbox ? ['am', '--3way', ...(mailbox.endsWith('\r') ? [] : ['--keep-cr'])] : ['apply', '--3way']
+    await this.track('Apply patch', 'keep', () => this.git([...args, file]))
   }
 
-  undo(): Promise<string> {
-    return this.enqueue(() => this.journal.undo())
+  undo(id: number | null = null): Promise<UndoResult> {
+    return this.enqueue(() => this.journal.undo(id))
   }
 
-  redo(): Promise<string> {
+  redo(): Promise<UndoResult> {
     return this.enqueue(() => this.journal.redo())
   }
 }

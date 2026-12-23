@@ -14,39 +14,44 @@ export class CallError extends Error {
   }
 }
 
-function unwrap(result: CallResult): unknown {
-  if (result.ok) return result.value
-  throw new CallError(result.error)
+/** Makes an object whose methods all go through `call`. */
+function client<T extends object>(call: (method: string, args: unknown[]) => Promise<CallResult>): T {
+  return new Proxy({} as T, {
+    get:
+      (_target, method: string) =>
+      async (...args: unknown[]) => {
+        const result = await call(method, args)
+        if (result.ok) return result.value
+        throw new CallError(result.error)
+      }
+  })
 }
 
-export const app = new Proxy({} as AppApi, {
-  get:
-    (_target, method: string) =>
-    async (...args: unknown[]) =>
-      unwrap(await window.gitgraph.app(method, args))
-})
+export const app = client<AppApi>((method, args) => window.gitgraph.app(method, args))
 
-const clients = new Map<string, RepoApi>()
+const repos = new Map<string, RepoApi>()
 
 /** Returns the client for one open repository. */
 export function git(path: string): RepoApi {
-  let client = clients.get(path)
-  if (!client) {
-    client = new Proxy({} as RepoApi, {
-      get:
-        (_target, method: string) =>
-        async (...args: unknown[]) =>
-          unwrap(await window.gitgraph.repo(path, method, args))
-    })
-    clients.set(path, client)
-  }
-  return client
+  let repo = repos.get(path)
+  if (!repo) repos.set(path, (repo = client((method, args) => window.gitgraph.repo(path, method, args))))
+  return repo
 }
 
+export const forgetClient = (path: string): boolean => repos.delete(path)
+
+type Handler = (payload: never) => void
+const handlers = new Map<string, Set<Handler>>()
+
 export function onEvent<K extends keyof AppEvents>(name: K, handler: (payload: AppEvents[K]) => void): () => void {
-  return window.gitgraph.on((event, payload) => {
-    if (event === name) handler(payload as AppEvents[K])
-  })
+  if (handlers.size === 0) {
+    window.gitgraph.on((event, payload) => {
+      for (const listener of handlers.get(event) ?? []) listener(payload as never)
+    })
+  }
+  const listeners = handlers.get(name) ?? new Set()
+  handlers.set(name, listeners.add(handler))
+  return () => listeners.delete(handler)
 }
 
 export function errorInfo(error: unknown): GitErrorInfo {

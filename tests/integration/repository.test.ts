@@ -1,8 +1,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { Repo } from '../../src/main/git/repo'
-import { QUERY, Sandbox, diverge, operation } from './helpers'
+import { resolveRepo } from '../../src/main/git/paths'
+import { Repo } from '../../src/main/git/repo'
+import { Sandbox, diverge, load, operation } from './helpers'
 
 let box: Sandbox
 let repo: Repo
@@ -48,7 +49,7 @@ describe('checkouts, tags and operations', () => {
   it('checks out a commit without a branch, and comes back with undo', async () => {
     box.commit('second')
     await repo.checkoutCommit(first, 'keep')
-    expect((await repo.snapshot(QUERY, null)).meta.head).toMatchObject({ sha: first, branch: null })
+    expect((await load(repo)).meta.head).toMatchObject({ sha: first, branch: null })
     await repo.undo()
     expect(box.git('branch', '--show-current')).toBe('main')
   })
@@ -96,6 +97,18 @@ describe('remotes and submodules', () => {
     expect(box.git('rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/main')
     await repo.deleteRemoteBranch('origin', 'team/work')
     expect(box.git('ls-remote', '--heads', 'origin')).not.toContain('team/work')
+  })
+
+  it('lists the worktrees of a submodule by their folders', async () => {
+    const library = join(box.dir, 'library')
+    box.git('clone', '-q', box.root, library)
+    box.git('submodule', '--quiet', 'add', library, 'vendor/lib')
+    const inner = join(box.root, 'vendor/lib')
+    const linked = join(box.dir, 'linked')
+    box.gitIn(inner, 'worktree', 'add', '-q', '-b', 'topic', linked)
+    const submodule = new Repo(await resolveRepo(inner), { trash: async () => {}, progress: () => {} })
+    const { meta } = await load(submodule)
+    expect(meta.worktrees.map((tree) => [tree.path, tree.isMain, tree.isCurrent])).toEqual([[inner, true, true], [linked, false, false]])
   })
 
   it('fetches the contents of a submodule', async () => {

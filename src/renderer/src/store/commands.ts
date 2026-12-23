@@ -1,6 +1,8 @@
 import * as actions from './actions'
-import { WIP, getApp, getRepo, isDirty, setApp, type RepoTab } from './state'
-import { activateTab, closeTab, goToCommit, moveSelection, refresh, setView, stepSearch, workingSource } from './repos'
+import { WIP, getApp, getRepo, isDirty, setApp, workingSource, type RepoTab } from './state'
+import { goToCommit, moveSelection, setView, stepSearch } from './navigate'
+import { refreshNow } from './refresh'
+import { activateTab, closeTab } from './tabs'
 import { updateSettings } from './ui'
 
 export interface Command {
@@ -18,6 +20,8 @@ export interface Command {
 const active = (): RepoTab | null => getRepo(getApp().active ?? '')
 const inRepo = (): boolean => active() !== null
 const viewing = (kind: RepoTab['view']['kind']) => (): boolean => active()?.view.kind === kind
+/** The commit box is out of sight while a rebase is prepared. */
+const canCommit = (): boolean => inRepo() && !viewing('rebase')()
 const withRepo = (work: (path: string, repo: RepoTab) => void) => () => {
   const repo = active()
   if (repo) work(repo.path, repo)
@@ -38,11 +42,11 @@ export interface DiffKeys {
   stepChange: (step: number) => void
   primary: () => void
 }
-let diffKeys: DiffKeys | null = null
-export function registerDiffKeys(keys: DiffKeys): () => void {
-  diffKeys = keys
+const diffKeys: Partial<DiffKeys> = {}
+export function registerDiffKey<K extends keyof DiffKeys>(name: K, action: DiffKeys[K]): () => void {
+  diffKeys[name] = action
   return () => {
-    if (diffKeys === keys) diffKeys = null
+    if (diffKeys[name] === action) delete diffKeys[name]
   }
 }
 
@@ -64,7 +68,7 @@ export const COMMANDS: Command[] = [
   { id: 'repo.forcePush', title: 'Force push…', group: 'Repository', when: inRepo, run: withRepo((path) => void actions.push(path, undefined, true)) },
   { id: 'repo.undo', title: 'Undo last git action', group: 'Repository', keys: ['mod+z'], when: () => Boolean(active()?.meta.undo), run: withRepo((path) => void actions.undo(path)) },
   { id: 'repo.redo', title: 'Redo git action', group: 'Repository', keys: ['mod+shift+z'], when: () => Boolean(active()?.meta.redo), run: withRepo((path) => void actions.redo(path)) },
-  { id: 'repo.refresh', title: 'Refresh', group: 'Repository', keys: ['mod+r'], when: inRepo, run: withRepo((path) => void refresh(path)) },
+  { id: 'repo.refresh', title: 'Refresh', group: 'Repository', keys: ['mod+r'], when: inRepo, run: withRepo((path) => void refreshNow(path)) },
   { id: 'repo.addRemote', title: 'Add remote…', group: 'Repository', when: inRepo, run: withRepo((path) => void actions.addRemote(path)) },
   { id: 'repo.applyPatch', title: 'Apply patch file…', group: 'Repository', when: inRepo, run: withRepo((path) => void actions.applyPatchFile(path)) },
   { id: 'repo.worktree', title: 'Add worktree…', group: 'Repository', when: inRepo, run: withRepo((path) => void actions.addWorktree(path)) },
@@ -79,10 +83,10 @@ export const COMMANDS: Command[] = [
   { id: 'changes.stageAll', title: 'Stage all changes', group: 'Changes', keys: ['mod+shift+s'], when: () => (active()?.status.unstaged.length ?? 0) > 0, run: withRepo((path) => void actions.stageAll(path)) },
   { id: 'changes.unstageAll', title: 'Unstage all changes', group: 'Changes', keys: ['mod+shift+u'], when: () => (active()?.status.staged.length ?? 0) > 0, run: withRepo((path) => void actions.unstageAll(path)) },
   { id: 'changes.discardAll', title: 'Discard all unstaged changes…', group: 'Changes', when: () => (active()?.status.unstaged.length ?? 0) > 0, run: withRepo((path, repo) => void actions.discard(path, repo.status.unstaged)) },
-  { id: 'commit.focus', title: 'Write commit message', group: 'Changes', keys: ['c', 'mod+shift+m'], when: inRepo, run: withRepo((path) => actions.focusCommitMessage(path)) },
-  { id: 'commit.run', title: 'Commit staged changes', group: 'Changes', keys: ['mod+enter'], when: inRepo, run: withRepo((path) => void actions.commitStaged(path)) },
-  { id: 'commit.all', title: 'Stage everything and commit', group: 'Changes', keys: ['mod+shift+enter'], when: inRepo, run: withRepo((path) => void actions.commitStaged(path, { stageAll: true })) },
-  { id: 'commit.push', title: 'Commit and push', group: 'Changes', keys: ['mod+alt+enter'], when: inRepo, run: withRepo((path) => void actions.commitStaged(path, { push: true })) },
+  { id: 'commit.focus', title: 'Write commit message', group: 'Changes', keys: ['c', 'mod+shift+m'], when: canCommit, run: withRepo((path) => actions.focusCommitMessage(path)) },
+  { id: 'commit.run', title: 'Commit staged changes', group: 'Changes', keys: ['mod+enter'], when: canCommit, run: withRepo((path) => void actions.commitStaged(path)) },
+  { id: 'commit.all', title: 'Stage everything and commit', group: 'Changes', keys: ['mod+shift+enter'], when: canCommit, run: withRepo((path) => void actions.commitStaged(path, { stageAll: true })) },
+  { id: 'commit.push', title: 'Commit and push', group: 'Changes', keys: ['mod+alt+enter'], when: canCommit, run: withRepo((path) => void actions.commitStaged(path, { push: true })) },
   { id: 'commit.amend', title: 'Amend last commit', group: 'Changes', when: () => Boolean(active()?.meta.head.sha), run: withRepo((path) => { actions.focusCommitMessage(path); void actions.setAmend(path, true) }) },
   { id: 'stash.push', title: 'Stash changes…', group: 'Changes', keys: ['mod+shift+h'], when: () => { const repo = active(); return repo !== null && isDirty(repo) }, run: withRepo((path) => void actions.stashPush(path)) },
   { id: 'stash.pop', title: 'Pop latest stash', group: 'Changes', when: () => (active()?.meta.stashes.length ?? 0) > 0, run: withRepo((path) => void actions.stashPop(path)) },
@@ -105,9 +109,9 @@ export const COMMANDS: Command[] = [
   { id: 'diff.close', title: 'Back to the graph', group: 'Navigate', keys: ['escape'], when: () => { const kind = active()?.view.kind; return kind !== undefined && kind !== 'graph' && kind !== 'rebase' && kind !== 'merge' }, run: withRepo((path) => setView(path, { kind: 'graph' })) },
   { id: 'diff.nextFile', title: 'Next file', group: 'Navigate', keys: ['j', ']'], when: viewing('diff'), keyOnly: true, run: () => fileStepper?.(1) },
   { id: 'diff.previousFile', title: 'Previous file', group: 'Navigate', keys: ['k', '['], when: viewing('diff'), keyOnly: true, run: () => fileStepper?.(-1) },
-  { id: 'diff.nextChange', title: 'Next change in file', group: 'Navigate', keys: ['n'], when: viewing('diff'), keyOnly: true, run: () => diffKeys?.stepChange(1) },
-  { id: 'diff.previousChange', title: 'Previous change in file', group: 'Navigate', keys: ['shift+n'], when: viewing('diff'), keyOnly: true, run: () => diffKeys?.stepChange(-1) },
-  { id: 'diff.stage', title: 'Stage or unstage the open file or selected lines', group: 'Changes', keys: ['s'], when: viewing('diff'), keyOnly: true, run: () => diffKeys?.primary() },
+  { id: 'diff.nextChange', title: 'Next change in file', group: 'Navigate', keys: ['n'], when: viewing('diff'), keyOnly: true, run: () => diffKeys.stepChange?.(1) },
+  { id: 'diff.previousChange', title: 'Previous change in file', group: 'Navigate', keys: ['shift+n'], when: viewing('diff'), keyOnly: true, run: () => diffKeys.stepChange?.(-1) },
+  { id: 'diff.stage', title: 'Stage or unstage the open file or selected lines', group: 'Changes', keys: ['s'], when: viewing('diff'), keyOnly: true, run: () => diffKeys.primary?.() },
   { id: 'tab.next', title: 'Next tab', group: 'Navigate', keys: ['ctrl+tab', 'mod+shift+]'], when: () => getApp().tabs.length > 1, keyOnly: true, run: () => cycleTab(1) },
   { id: 'tab.previous', title: 'Previous tab', group: 'Navigate', keys: ['ctrl+shift+tab', 'mod+shift+['], when: () => getApp().tabs.length > 1, keyOnly: true, run: () => cycleTab(-1) },
   ...Array.from({ length: 9 }, (_, i): Command => ({

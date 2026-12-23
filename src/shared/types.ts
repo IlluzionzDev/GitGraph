@@ -8,7 +8,7 @@ export interface Commit {
   commitDate: number
   subject: string
   /** Set when this commit is a stash entry. */
-  stash?: number
+  stash?: true
 }
 
 export type RefKind = 'local' | 'remote' | 'tag'
@@ -115,29 +115,52 @@ export interface RepoMeta {
   worktrees: WorktreeInfo[]
   submodules: SubmoduleInfo[]
   operation: OperationState | null
-  undo: string | null
-  redo: string | null
+  undo: UndoStep | null
+  redo: UndoStep | null
 }
 
 export interface LogQuery {
+  /** How many commits to read when the history has to be read from the start. */
   limit: number
   hidden: string[]
   solo: string[]
 }
 
-export interface RepoSnapshot {
-  meta: RepoMeta
-  status: WorkingStatus
-  /** Identifies the log contents. When it matches the caller's, `commits` is omitted. */
-  logKey: string
-  commits?: Commit[]
+/** What the graph shows when a repository opens. */
+export const FIRST_PAGE: LogQuery = { limit: 3000, hidden: [], solo: [] }
+
+/** Identifies the content of each part of a snapshot. A part that has not changed keeps its version. */
+export interface Versions {
+  meta: number
+  status: number
+  log: string
+}
+
+export interface CommitPage {
+  commits: Commit[]
   hasMore: boolean
+}
+
+/** Parts that are the same as in the version the caller already has are left out. */
+export interface RepoSnapshot {
+  versions: Versions
+  meta?: RepoMeta
+  status?: WorkingStatus
+  history?: /** Commits that only new branches lead to. Merge them with `updateHistory`. */
+    | { kind: 'add'; commits: Commit[] }
+    /** The start of the history. Replaces everything loaded before. */
+    | ({ kind: 'replace' } & CommitPage)
+}
+
+export interface StatusUpdate {
+  version: number
+  /** Left out when it has not changed. */
+  status?: WorkingStatus
 }
 
 export interface CommitDetails extends Commit {
   committerEmail: string
   body: string
-  signature?: string
   files: FileChange[]
 }
 
@@ -186,14 +209,42 @@ export interface ReflogEntry {
   date: number
 }
 
+/** A step that undo or redo can take. */
+export interface UndoStep {
+  id: number
+  label: string
+}
+
+export interface UndoResult {
+  label: string
+  /** Says what the user has to know when not everything could be put back. */
+  note?: string
+}
+
 export interface ConflictContent {
   path: string
   code: ConflictCode
-  binary: boolean
+  /** Only text can be merged line by line. `encoding` stands for text that is not UTF-8. */
+  kind: 'text' | 'binary' | 'encoding' | 'submodule' | 'link'
   /** Merge result with conflict markers, using CONFLICT_MARKER_SIZE characters. */
   merged: string
   hasOurs: boolean
   hasTheirs: boolean
+}
+
+/** The commits that a rebase would replay, and the branch they were read from. */
+export interface RebaseCandidates {
+  /** Oldest first. */
+  commits: RebaseCandidate[]
+  /** How many merge commits would be left out. */
+  merges: number
+  tip: BranchTip
+}
+
+/** Where a branch was when something was planned for it. */
+export interface BranchTip {
+  branch: string | null
+  sha: string
 }
 
 export type RebaseAction = 'pick' | 'reword' | 'edit' | 'squash' | 'fixup' | 'drop'
@@ -283,6 +334,7 @@ export interface GitErrorInfo {
 
 export type GitErrorCode =
   | 'conflict'
+  | 'conflict-markers'
   | 'non-fast-forward'
   | 'no-upstream'
   | 'not-merged'
@@ -307,6 +359,7 @@ export interface ActivityEntry {
 
 export interface AppInfo {
   version: string
+  /** Null when git is not installed. */
   gitVersion: string | null
   platform: 'darwin' | 'win32' | 'linux'
   home: string

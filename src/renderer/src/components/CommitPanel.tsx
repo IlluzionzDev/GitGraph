@@ -5,8 +5,9 @@ import { git } from '../lib/api'
 import { formatDate, fullDate, plural, shortSha } from '../lib/format'
 import { commandKeys, registerFileStepper } from '../store/commands'
 import { fileMenu } from '../store/menus'
-import { goToCommit, setView } from '../store/repos'
+import { goToCommit, setView } from '../store/navigate'
 import { WIP, getRepo, useApp, useRepo, useRepoPath } from '../store/state'
+import { onTabClosed } from '../store/tabs'
 import { copy, openMenu, showError } from '../store/ui'
 import { Avatar } from './bits'
 import { FileList, TreeToggle, displayOrder } from './FileList'
@@ -14,15 +15,24 @@ import { tip } from './Tooltip'
 
 const CACHE_LIMIT = 200
 const cache = new Map<string, CommitDetails>()
+onTabClosed((path) => {
+  for (const key of cache.keys()) if (key.startsWith(`${path}\0`)) cache.delete(key)
+})
+
+/** Rows that follow each other faster than this are only being passed, as when an arrow key is held. */
+const PASSING = 120
+let lastOpened = -Infinity
 
 function useDetails(path: string, sha: string): CommitDetails | null {
   const key = `${path}\0${sha}`
   const [, loaded] = useState(0)
   useEffect(() => {
+    const now = performance.now()
+    const passing = now - lastOpened < PASSING
+    lastOpened = now
     if (cache.has(key)) return
     let current = true
-    // Wait briefly, so holding an arrow key does not start git for every row passed.
-    const timer = setTimeout(async () => {
+    const load = async (): Promise<void> => {
       try {
         const details = await git(path).commitDetails(sha)
         cache.set(key, details)
@@ -31,13 +41,36 @@ function useDetails(path: string, sha: string): CommitDetails | null {
       } catch (error) {
         if (current) showError(error)
       }
-    }, 50)
+    }
+    const timer = passing ? setTimeout(load, PASSING) : void load()
     return () => {
       current = false
       clearTimeout(timer)
     }
   }, [key, path, sha])
   return cache.get(key) ?? null
+}
+
+/** Checking a signature can start another program, so it waits until someone stays on a commit. */
+const REST = 400
+
+function Signature({ path, sha }: { path: string; sha: string }) {
+  const [signature, setSignature] = useState<string | null>(null)
+  useEffect(() => {
+    let current = true
+    const timer = setTimeout(() => {
+      git(path)
+        .signature(sha)
+        .then((text) => current && setSignature(text))
+        // The rest of the commit is worth showing without it.
+        .catch(() => {})
+    }, REST)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [path, sha])
+  return signature && <p className="muted signature"><ShieldCheck size={13} /> {signature}</p>
 }
 
 /** The file whose diff is open, if it belongs to this list. */
@@ -133,9 +166,7 @@ function SingleCommit({ commit }: { commit: Commit }) {
         {showCommitter && details.committer !== commit.author && (
           <Person name={details.committer} email={details.committerEmail} verb="committed" date={details.commitDate} />
         )}
-        {details?.signature && (
-          <p className="muted signature"><ShieldCheck size={13} /> {details.signature}</p>
-        )}
+        <Signature path={path} sha={commit.sha} />
       </div>
       <FileListHeader files={files} />
       <FileList
@@ -202,5 +233,6 @@ export function CommitPanel() {
   }, [selection, commits, path])
   if (picked.length === 0) return null
   if (picked.length === 1) return <SingleCommit key={picked[0]!.sha} commit={picked[0]!} />
-  return <Comparison from={picked[0]!} to={picked.at(-1)!} count={picked.length} />
+  const [from, to] = [picked[0]!, picked.at(-1)!]
+  return <Comparison key={`${from.sha}:${to.sha}`} from={from} to={to} count={picked.length} />
 }

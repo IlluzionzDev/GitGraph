@@ -1,8 +1,9 @@
 import type { Commit, FileChange, RefInfo, RemoteInfo, StashInfo, WorktreeInfo } from '../../../shared/types'
 import { app } from '../lib/api'
-import { plural, shortSha, splitPath } from '../lib/format'
+import { ignorePattern, plural, shortSha, splitPath } from '../lib/format'
 import * as actions from './actions'
-import { openRepo, setSolo, setView, toggleHidden } from './repos'
+import { setSolo, setView, toggleHidden } from './navigate'
+import { openRepo } from './tabs'
 import { getApp, getRepo, type MenuItem } from './state'
 import { copy, showError } from './ui'
 
@@ -142,7 +143,7 @@ export function commitMenu(path: string, commits: Commit[]): MenuItem[] {
     'separator',
     { label: 'Copy SHA', run: () => void copy(commit.sha, shortSha(commit.sha)) },
     { label: 'Copy message', run: () => void copy(commit.subject, 'message') },
-    { label: 'Save as patch…', hint: 'Writes this commit to a file that others can apply.', run: () => void actions.exportPatch(path, commit) }
+    { label: 'Save as patch…', hint: commit.parents.length > 1 ? 'A merge has no changes of its own. Save the commits that were merged instead.' : 'Writes this commit to a file that others can apply.', disabled: commit.parents.length > 1, run: () => void actions.exportPatch(path, commit) }
   ]
 }
 
@@ -214,17 +215,20 @@ export function fileMenu(
     if (single && file.status === '?') {
       const { dir, name } = splitPath(file.path)
       const extension = name.includes('.', 1) ? name.slice(name.lastIndexOf('.')) : null
-      const patterns = [`/${file.path}`, ...(dir ? [`/${dir}`] : []), ...(extension ? [`*${extension}`] : [])]
+      const patterns = [`/${ignorePattern(file.path)}`, ...(dir ? [`/${ignorePattern(dir)}`] : []), ...(extension ? [`*${ignorePattern(extension)}`] : [])]
       items.push({ label: 'Ignore', submenu: patterns.map((p) => ({ label: p, run: () => void actions.ignore(path, p) })) })
     }
   }
   if (origin === 'staged') items.push({ label: 'Unstage', run: () => void actions.unstage(path, files) })
   if (!single) return items
-  const rev = typeof origin === 'object' ? origin.rev : null
+  // A stash keeps its untracked files in a commit of their own.
+  const rev = typeof origin === 'object' ? (file.stashTree ?? origin.rev) : null
+  // Commits only know the file by the name it had before.
+  const committed = rev === null ? (file.oldPath ?? file.path) : file.path
   if (file.status !== '?') {
     items.push(
       'separator',
-      { label: 'File history', hint: 'Lists every commit that changed this file.', run: () => setView(path, { kind: 'history', path: file.path, rev }) },
+      { label: 'File history', hint: 'Lists every commit that changed this file.', run: () => setView(path, { kind: 'history', path: committed, rev }) },
       { label: 'Blame', hint: 'Shows who last changed each line, and in which commit.', disabled: file.status === 'D', run: () => setView(path, { kind: 'blame', path: file.path, rev }) }
     )
   }
@@ -236,7 +240,7 @@ export function fileMenu(
       run: () =>
         void actions.run(path, 'Restoring file', (api) => api.restoreFile(rev, file.path), {
           success: `Restored ${file.path}`,
-          undoable: true
+          unchanged: `${file.path} is already like that`
         })
     })
   }

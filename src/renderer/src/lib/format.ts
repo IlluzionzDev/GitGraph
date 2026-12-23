@@ -12,17 +12,23 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ['minute', 60]
 ]
 
+/** Commits can hold dates that do not exist. */
+function write(format: Intl.DateTimeFormat, seconds: number): string {
+  const date = new Date(seconds * 1000)
+  return Number.isNaN(date.getTime()) ? 'unknown date' : format.format(date)
+}
+
 /** Recent times read best as an age. After four weeks the date itself says more. */
 export function timeAgo(seconds: number): string {
   const age = seconds - Date.now() / 1000
-  if (Math.abs(age) > 28 * 86_400) return dateOnly.format(new Date(seconds * 1000))
+  if (Math.abs(age) > 28 * 86_400) return write(dateOnly, seconds)
   for (const [unit, size] of UNITS) {
     if (Math.abs(age) >= size) return relative.format(Math.trunc(age / size), unit)
   }
   return 'just now'
 }
 
-export const fullDate = (seconds: number): string => absolute.format(new Date(seconds * 1000))
+export const fullDate = (seconds: number): string => write(absolute, seconds)
 
 export const formatDate = (seconds: number, useRelative: boolean): string =>
   useRelative ? timeAgo(seconds) : fullDate(seconds)
@@ -49,5 +55,24 @@ export function refNameProblem(name: string, taken: ReadonlySet<string> = new Se
   }
   return null
 }
+
+export interface MessageParts {
+  summary: string
+  body: string
+}
+
+export function splitMessage(message: string): MessageParts {
+  const [summary = '', ...body] = message.split('\n')
+  return { summary, body: body.join('\n').trim() }
+}
+
+export const joinMessage = ({ summary, body }: MessageParts): string =>
+  [summary.trim(), body.trim()].filter(Boolean).join('\n\n')
+
+/** Writes a path for .gitignore, where some characters would otherwise make it a pattern. */
+export const ignorePattern = (path: string): string => path.replace(/[\\*?[\]]/g, '\\$&').replace(/ $/, '\\ ')
+
+/** Orders names the way people do, with v2 before v10. Making a comparer is slow, so there is one. */
+export const byName = new Intl.Collator(undefined, { numeric: true }).compare
 
 export const laneColor = (lane: number): string => `var(--lane-${lane % 10})`

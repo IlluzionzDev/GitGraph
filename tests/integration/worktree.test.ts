@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Repo } from '../../src/main/git/repo'
 import { buildPatch, hunkKeys, lineKey, parseDiff } from '../../src/shared/diff'
-import { DIFF, QUERY, Sandbox, lines } from './helpers'
+import { DIFF, Sandbox, lines, load, statusOf } from './helpers'
 
 let box: Sandbox
 let repo: Repo
@@ -18,7 +18,7 @@ describe('status and staging', () => {
     box.git('mv', 'my file.txt', 'renamed file.txt')
     box.write('a.txt', 'changed\n')
     box.write('dir/new é.txt', 'new\n')
-    const status = await repo.status()
+    const status = await statusOf(repo)
     expect(status.staged).toEqual([{ path: 'renamed file.txt', oldPath: 'my file.txt', status: 'R' }])
     expect(status.unstaged).toEqual([
       { path: 'a.txt', status: 'M' },
@@ -31,13 +31,13 @@ describe('status and staging', () => {
     box.write('[a].txt', 'brackets\n')
     box.write('a.txt', 'changed\n')
     await repo.stage(['[a].txt'])
-    expect((await repo.status()).staged.map((f) => f.path)).toEqual(['[a].txt'])
+    expect((await statusOf(repo)).staged.map((f) => f.path)).toEqual(['[a].txt'])
     await repo.unstage(['[a].txt'])
-    expect((await repo.status()).staged).toEqual([])
+    expect((await statusOf(repo)).staged).toEqual([])
     box.git('rm', '-q', '--cached', 'my file.txt')
     await repo.stageAll()
     await repo.unstageAll()
-    expect((await repo.status()).staged).toEqual([])
+    expect((await statusOf(repo)).staged).toEqual([])
   })
 
   it('works before the first commit', async () => {
@@ -46,16 +46,16 @@ describe('status and staging', () => {
       const fresh = await empty.open()
       empty.write('x.txt', 'x\n')
       await fresh.stage(['x.txt'])
-      expect((await fresh.status()).staged).toHaveLength(1)
+      expect((await statusOf(fresh)).staged).toHaveLength(1)
       await fresh.unstage(['x.txt'])
-      expect((await fresh.status()).staged).toHaveLength(0)
+      expect((await statusOf(fresh)).staged).toHaveLength(0)
       await fresh.stageAll()
-      await fresh.commit({ message: 'root', amend: false, noVerify: false })
-      const snapshot = await fresh.snapshot(QUERY, null)
+      await fresh.commit({ message: 'root', amend: null, noVerify: false })
+      const snapshot = await load(fresh)
       expect(snapshot.commits).toHaveLength(1)
       await fresh.undo()
-      expect((await fresh.snapshot(QUERY, null)).meta.head.sha).toBeNull()
-      expect((await fresh.status()).staged).toHaveLength(1)
+      expect((await load(fresh)).meta.head.sha).toBeNull()
+      expect((await statusOf(fresh)).staged).toHaveLength(1)
     } finally {
       empty.destroy()
     }
@@ -112,7 +112,7 @@ describe('partial staging', () => {
       const diff = parseDiff((await repo.diff({ kind: 'unstaged', path }, DIFF)).patch)
       await repo.applyPatch(buildPatch(diff, path, hunkKeys(diff, 0), false)!, 'stage', path)
     }
-    expect((await repo.status()).unstaged).toEqual([])
+    expect((await statusOf(repo)).unstaged).toEqual([])
   })
 })
 
@@ -148,17 +148,17 @@ describe('stash', () => {
     box.git('add', 'a.txt')
     box.write('new.txt', 'new\n')
     await repo.stashPush({ message: 'work', untracked: true, keepIndex: false })
-    let snapshot = await repo.snapshot(QUERY, null)
+    let snapshot = await load(repo)
     expect(snapshot.meta.stashes).toHaveLength(1)
     expect(snapshot.status).toEqual({ staged: [], unstaged: [], conflicts: [] })
-    const entry = snapshot.commits!.find((c) => c.stash === 0)!
+    const entry = snapshot.commits.find((c) => c.stash)!
     expect(entry.parents).toEqual([box.sha('HEAD')])
     expect(snapshot.commits).toHaveLength(2)
     const details = await repo.commitDetails(entry.sha)
     expect(details.files.map((f) => f.path)).toEqual(['a.txt', 'new.txt'])
 
     await repo.stashApply(entry.sha, true)
-    snapshot = await repo.snapshot(QUERY, null)
+    snapshot = await load(repo)
     expect(snapshot.meta.stashes).toHaveLength(0)
     expect(snapshot.status.staged.map((f) => f.path)).toEqual(['a.txt'])
     expect(snapshot.status.unstaged.map((f) => f.path)).toEqual(['new.txt'])
@@ -182,7 +182,7 @@ describe('stash', () => {
     box.write('a.txt', 'changed\n')
     await repo.stashPush({ message: '', untracked: false, keepIndex: false })
     await repo.stashApply(box.sha('stash@{0}'), true)
-    expect((await repo.snapshot(QUERY, null)).meta.undo).toBeNull()
+    expect((await load(repo)).meta.undo).toBeNull()
   })
 
   it('says so when there is nothing to stash', async () => {
