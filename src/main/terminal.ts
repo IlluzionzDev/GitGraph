@@ -31,6 +31,7 @@ export class Terminals {
   private readonly open = new Map<number, IPty>()
   /** Includes terminals that were closed but have not finished yet. */
   private readonly running = new Set<IPty>()
+  private readonly ending = new WeakSet<IPty>()
   private nextId = 1
 
   constructor(
@@ -75,23 +76,32 @@ export class Terminals {
   }
 
   close(id: number): void {
-    this.open.get(id)?.kill()
+    const pty = this.open.get(id)
     this.open.delete(id)
+    if (pty) this.end(pty)
+  }
+
+  /** Asks a terminal to finish, once. On Windows, a second time frees its memory again and crashes the app. */
+  private end(pty: IPty): void {
+    if (this.ending.has(pty)) return
+    this.ending.add(pty)
+    pty.kill()
   }
 
   get anyRunning(): boolean {
     return this.running.size > 0
   }
 
-  /** Ends every terminal and waits for them to finish, but never for long. */
+  /** Ends every terminal and waits for them to finish, but never for long. On Windows that takes over a second. */
   async closeAll(): Promise<void> {
     const ended = [...this.running].map((pty) => new Promise<void>((resolve) => void pty.onExit(() => resolve())))
-    for (const pty of this.running) pty.kill()
+    this.open.clear()
+    for (const pty of this.running) this.end(pty)
     const force = setTimeout(() => {
       // Windows has no signals, and ends the process the first time.
       if (process.platform !== 'win32') for (const pty of this.running) pty.kill('SIGKILL')
     }, 500)
-    await Promise.race([Promise.all(ended), new Promise((resolve) => setTimeout(resolve, 1500))])
+    await Promise.race([Promise.all(ended), new Promise((resolve) => setTimeout(resolve, 5000))])
     clearTimeout(force)
   }
 }

@@ -150,6 +150,11 @@ test.describe('undo buttons', () => {
     repo.write('a.txt', 'b\n')
     repo.git('add', '-A')
     const { page } = await launch([repo.root])
+    // Messages with a button go away after 7 seconds. A slow machine needs longer to get to the click below.
+    await page.evaluate(() => {
+      const start = window.setTimeout.bind(window)
+      window.setTimeout = ((run: () => void, ms?: number) => start(run, ms === 7000 ? 60_000 : ms)) as typeof window.setTimeout
+    })
     await summary(page).fill('mine')
     await page.keyboard.press(`${MOD}+Enter`)
     await expect(toast(page, 'Committed').getByRole('button', { name: 'Undo' })).toBeVisible()
