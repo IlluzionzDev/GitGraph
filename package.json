@@ -1,7 +1,7 @@
 {
   "name": "gitgraph",
   "productName": "GitGraph",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A fast, fully local, cross-platform Git client with a visual commit graph.",
   "license": "MIT",
   "author": "IlluzionzDev",
