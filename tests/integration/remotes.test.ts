@@ -74,6 +74,68 @@ describe('remotes', () => {
     expect(box.gitIn(origin, 'log', '-1', '--format=%s', 'main')).toBe('agreed rewrite')
   })
 
+  describe('of a branch that follows one with another name', () => {
+    let origin: string
+    let base: string
+    let head: string
+    const there = (name: string): string => box.gitIn(origin, 'for-each-ref', '--format=%(objectname)', `refs/heads/${name}`)
+    beforeEach(() => {
+      origin = box.addOrigin()
+      base = box.sha('main')
+      box.git('checkout', '-q', '-b', 'feature', 'origin/main')
+      head = box.commit('work', { 'b.txt': 'b\n' })
+      expect(box.git('rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/main')
+    })
+
+    it('does not push there without being told to, also not by force', async () => {
+      expect(await outcome(repo.push({ branch: 'feature' }))).toBe('other-name')
+      expect(await outcome(repo.push({ branch: 'feature', force: true }))).toBe('other-name')
+      // Agreed to another place than the one it follows by now.
+      expect(await outcome(repo.push({ branch: 'feature', allow: { upstream: 'origin/dev', always: true } }))).toBe('other-name')
+      expect([there('main'), there('feature')]).toEqual([base, ''])
+    })
+
+    it('pushes there when told to, and remembers that only when asked', async () => {
+      await repo.push({ branch: 'feature', allow: { upstream: 'origin/main', always: false } })
+      expect(there('main')).toBe(head)
+      head = box.commit('more')
+      expect(await outcome(repo.push({ branch: 'feature' }))).toBe('other-name')
+      await repo.push({ branch: 'feature', allow: { upstream: 'origin/main', always: true } })
+      head = box.commit('even more')
+      await repo.push({ branch: 'feature' })
+      expect([there('main'), there('feature')]).toEqual([head, ''])
+      // That was about main, and says nothing about the next one it follows.
+      box.git('push', '-q', 'origin', 'main:dev')
+      box.git('branch', '-q', '-u', 'origin/dev')
+      expect(await outcome(repo.push({ branch: 'feature' }))).toBe('other-name')
+    })
+
+    it('goes on pushing to the name it was published under', async () => {
+      await repo.push({ branch: 'feature', publish: { remote: 'origin', name: 'team/feature' } })
+      head = box.commit('more')
+      await repo.push({ branch: 'feature' })
+      expect([there('main'), there('team/feature')]).toEqual([base, head])
+    })
+
+    it('pushes there when git is set up to, or under its own name to a fork', async () => {
+      const fork = `${box.dir}/fork.git`
+      box.git('init', '-q', '--bare', fork)
+      box.git('remote', 'add', 'fork', fork)
+      box.git('config', 'branch.feature.pushRemote', 'fork')
+      await repo.push({ branch: 'feature' })
+      expect([box.gitIn(fork, 'rev-parse', 'feature'), there('main')]).toEqual([head, base])
+      box.git('config', '--unset', 'branch.feature.pushRemote')
+      box.git('config', 'push.default', 'upstream')
+      await repo.push({ branch: 'feature' })
+      expect(there('main')).toBe(head)
+    })
+
+    it('has nowhere to push the commits of a pull request to', async () => {
+      box.git('config', 'branch.feature.merge', 'refs/pull/7/head')
+      expect(await outcome(repo.push({ branch: 'feature' }))).toBe('no-upstream')
+    })
+  })
+
   it('asks for an upstream, fast-forwards, and manages remotes and tags', async () => {
     expect(await outcome(repo.push({ branch: 'main' }))).toBe('no-upstream')
     const origin = box.addOrigin()

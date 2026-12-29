@@ -7,7 +7,7 @@ import { namesOf } from './names'
 import { run } from './run'
 
 /** Offers to stash when local changes block a checkout. */
-async function switchBranch(
+export async function switchBranch(
   path: string,
   label: string,
   work: (api: RepoApi, changes: 'keep' | 'stash') => Promise<void>

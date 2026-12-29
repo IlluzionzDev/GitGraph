@@ -1,6 +1,7 @@
 export * from './branches'
 export * from './changes'
 export * from './commits'
+export * from './hosting'
 export * from './operations'
 export * from './remotes'
 export * from './repositories'

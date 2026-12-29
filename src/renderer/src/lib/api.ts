@@ -1,4 +1,5 @@
 import type { AppApi, AppEvents, Bridge, CallResult, RepoApi } from '../../../shared/ipc'
+import type { ProjectRef, ProviderApi } from '../../../shared/provider'
 import type { GitErrorInfo } from '../../../shared/types'
 
 declare global {
@@ -37,6 +38,10 @@ export function git(path: string): RepoApi {
   if (!repo) repos.set(path, (repo = client((method, args) => window.gitgraph.repo(path, method, args))))
   return repo
 }
+
+/** Returns the client for a project on the service that hosts it. The path is that of the repository it is shown for. */
+export const hosted = (path: string, { provider, slug }: ProjectRef): ProviderApi =>
+  client((method, args) => window.gitgraph.provider(path, { provider, slug }, method, args))
 
 export const forgetClient = (path: string): boolean => repos.delete(path)
 

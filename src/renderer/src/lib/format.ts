@@ -33,6 +33,14 @@ export const fullDate = (seconds: number): string => write(absolute, seconds)
 export const formatDate = (seconds: number, useRelative: boolean): string =>
   useRelative ? timeAgo(seconds) : fullDate(seconds)
 
+/** How long something took, or has been going on. Whole seconds are precise enough. */
+export function duration(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds))
+  const [hours, minutes, rest] = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60]
+  if (hours) return `${hours}h ${minutes}m`
+  return minutes ? `${minutes}m ${rest}s` : `${rest}s`
+}
+
 export function initials(name: string): string {
   const words = name.replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/)
   const letters = words.length > 1 ? words[0]![0]! + words.at(-1)![0]! : (words[0] ?? '?').slice(0, 2)

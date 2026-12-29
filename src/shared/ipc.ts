@@ -1,3 +1,4 @@
+import type { Account, NewChanges, Project, ProjectRef, ProviderApi, ProviderId, PullBranch, PullChanges, PullSource } from './provider'
 import type {
   ActivityEntry,
   AppInfo,
@@ -19,6 +20,7 @@ import type {
   RebaseCandidates,
   RebaseStep,
   ReflogEntry,
+  RemoteInfo,
   RepoSnapshot,
   ResetMode,
   Settings,
@@ -50,8 +52,13 @@ export interface StashInput {
 export interface PushInput {
   branch: string
   force?: boolean
-  /** Publishes to this remote branch and tracks it. */
-  publish?: { remote: string; name: string }
+  /** Pushes to this remote branch, and tracks it unless told not to. */
+  publish?: { remote: string; name: string; track?: boolean }
+  /**
+   * Allows a push to the remote branch that this one follows, such as `origin/main`, although it has
+   * another name. With `always`, later pushes need no permission.
+   */
+  allow?: { upstream: string; always: boolean }
 }
 
 /** Calls on one open repository. */
@@ -96,6 +103,12 @@ export interface RepoApi {
   deleteBranch(name: string, force: boolean): Promise<void>
   deleteRemoteBranch(remote: string, name: string): Promise<void>
   setUpstream(branch: string, upstream: string | null): Promise<void>
+  /** Finds what a pull request changes. Fetches its commits when they are not here yet, without touching any branch. */
+  pullChanges(source: PullSource): Promise<PullChanges>
+  /** Compares two commits that are both here, for a pull request that is still being written. */
+  newChanges(base: string, head: string): Promise<NewChanges>
+  /** Checks out a pull request from a fork, on a branch of its own that Pull keeps up to date. */
+  checkoutPull(branch: PullBranch, changes: 'keep' | 'stash'): Promise<void>
   merge(source: string, target: string, mode: MergeMode): Promise<void>
   fastForward(branch: string, to: string): Promise<void>
   rebase(onto: string, branch: string): Promise<void>
@@ -163,6 +176,15 @@ export interface AppApi {
   terminalWrite(id: number, data: string): Promise<void>
   terminalResize(id: number, cols: number, rows: number): Promise<void>
   terminalClose(id: number): Promise<void>
+  /** Opens a web page in the browser. */
+  openLink(url: string): Promise<void>
+  /** Finds the projects that these remotes lead to, the most likely one first. */
+  projects(remotes: RemoteInfo[]): Promise<Project[]>
+  /** Who is signed in. Null when nobody is. */
+  account(provider: ProviderId): Promise<Account | null>
+  signIn(provider: ProviderId, token: string): Promise<Account>
+  /** Forgets the token that was entered here. */
+  signOut(provider: ProviderId): Promise<void>
 }
 
 export interface AppEvents {
@@ -182,6 +204,8 @@ export type CallResult = { ok: true; value: unknown } | { ok: false; error: GitE
 export interface Bridge {
   app(method: string, args: unknown[]): Promise<CallResult>
   repo(path: string, method: string, args: unknown[]): Promise<CallResult>
+  /** The path is that of the repository whose activity log lists the changes. */
+  provider(path: string, project: ProjectRef, method: string, args: unknown[]): Promise<CallResult>
   on(listener: (name: string, payload: unknown) => void): () => void
   pathForFile(file: File): string
 }
@@ -194,7 +218,7 @@ const repoMethods: MethodList<RepoApi> = {
   headMessage: true, identity: true, setIdentity: true, stage: true, stageAll: true, unstage: true,
   unstageAll: true, applyPatch: true, discard: true, ignore: true, restoreFile: true, commit: true,
   checkout: true, checkoutRemote: true, checkoutCommit: true, createBranch: true, renameBranch: true,
-  deleteBranch: true, deleteRemoteBranch: true, setUpstream: true, merge: true, fastForward: true,
+  deleteBranch: true, deleteRemoteBranch: true, setUpstream: true, pullChanges: true, newChanges: true, checkoutPull: true, merge: true, fastForward: true,
   rebase: true, rebaseInteractive: true, cherryPick: true, revert: true, reset: true,
   continueOperation: true, skipOperation: true, abortOperation: true, resolve: true, createTag: true,
   deleteTag: true, pushTag: true, deleteRemoteTag: true, stashPush: true, stashApply: true,
@@ -207,9 +231,18 @@ const appMethods: MethodList<AppApi> = {
   info: true, settings: true, saveSettings: true, pickDirectory: true, pickFile: true, saveFile: true,
   copyText: true, reveal: true, openInEditor: true, openWithSystem: true, openRepo: true,
   closeRepo: true, initRepo: true, clone: true, cancelClone: true, activity: true, answerPrompt: true,
-  terminalOpen: true, terminalWrite: true, terminalResize: true, terminalClose: true
+  terminalOpen: true, terminalWrite: true, terminalResize: true, terminalClose: true,
+  openLink: true, projects: true, account: true, signIn: true, signOut: true
+}
+
+const providerMethods: MethodList<ProviderApi> = {
+  pulls: true, pull: true, conversation: true, pullCommits: true, viewedFiles: true, pullForm: true, pullsFrom: true,
+  createPull: true, setViewed: true, comment: true,
+  startThread: true, reply: true, resolveThread: true, deleteReviewComment: true, sendReview: true, discardReview: true,
+  mergePull: true, setPullState: true, workflows: true, pipelines: true, pipeline: true, jobLog: true, rerun: true, cancelRun: true
 }
 
 /** The only methods the main process will run for the renderer. */
 export const REPO_METHODS: ReadonlySet<string> = new Set(Object.keys(repoMethods))
 export const APP_METHODS: ReadonlySet<string> = new Set(Object.keys(appMethods))
+export const PROVIDER_METHODS: ReadonlySet<string> = new Set(Object.keys(providerMethods))

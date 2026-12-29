@@ -89,6 +89,12 @@ function hasPatterns(args: string[], input: RunOptions['input']): boolean {
 const LINGER = 200
 let activityId = 0
 
+/** Adds something that the app has changed to the activity log. */
+export function logActivity(entry: Omit<ActivityEntry, 'id' | 'durationMs'>): void {
+  const output = entry.output.trim().slice(0, 20_000)
+  config.onActivity({ ...entry, id: ++activityId, durationMs: Date.now() - entry.startedAt, output })
+}
+
 export function runGit(args: string[], options: RunOptions): Promise<RunResult> {
   return new Promise((resolve, reject) => {
     const startedAt = Date.now()
@@ -109,15 +115,7 @@ export function runGit(args: string[], options: RunOptions): Promise<RunResult> 
 
     const log = (exitCode: number, output: string): void => {
       if (!options.write) return
-      config.onActivity({
-        id: ++activityId,
-        repo: options.cwd,
-        command: `git ${args.map(quoteArg).join(' ')}`,
-        startedAt,
-        durationMs: Date.now() - startedAt,
-        exitCode,
-        output: output.trim().slice(0, 20_000)
-      })
+      logActivity({ repo: options.cwd, command: `git ${args.map(quoteArg).join(' ')}`, startedAt, exitCode, output })
     }
 
     const fail = (info: Omit<GitErrorInfo, 'command'>, exitCode: number): void => {

@@ -2,6 +2,7 @@ import { isUtf8 } from 'node:buffer'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CommitInput, PushInput, RepoApi, Resolution, StashInput } from '../../shared/ipc'
+import type { NewChanges, PullBranch, PullChanges, PullSource } from '../../shared/provider'
 import {
   FIRST_PAGE,
   type BranchTip,
@@ -21,7 +22,7 @@ import {
 import { readCommit, readDiff, readPatch, readRangeFiles, readSignature } from './changes'
 import { conflictedPaths, readConflict, readSides } from './conflict'
 import { GitError, gitError, runGit, safeRef, type RunResult } from './exec'
-import { readBlame, readFileHistory, readHeadMessage, readRebaseCandidates, readReflog, searchCommits } from './history'
+import { readBlame, readFileHistory, readHeadMessage, readLog, readRebaseCandidates, readReflog, searchCommits } from './history'
 import { sameFiles, sameRefs, type FileBackup } from './journal'
 import { inside, type RepoPaths } from './paths'
 import { writeRebasePlan } from './rebase-plan'
@@ -40,15 +41,23 @@ const BACKGROUND_LIMIT = 5 * 60_000
 /** Turns off our password dialog and the windows of Git Credential Manager. */
 const NO_PROMPTS = { GITGRAPH_ASKPASS_SOCKET: '', GCM_INTERACTIVE: 'never' }
 
+const HEADS = 'refs/heads/'
+/** A `branch.*` setting with the remote branch of another name that a branch may be pushed to. */
+const PUSHES_TO = 'gitgraph-pushes-to'
+
 const PATHS_FROM_STDIN = ['--pathspec-from-file=-', '--pathspec-file-nul']
 
 function fail(message: string): never {
   throw gitError(message)
 }
 
+const SHA = /^[0-9a-f]{40,64}$/
+/** The most commits that are listed for a new pull request. GitHub shows no more than this either. */
+const NEW_COMMITS = 250
+
 /** How a commit, branch or tag is called in the names of steps. */
 const short = (ref: string): string =>
-  /^[0-9a-f]{40,64}$/.test(ref) ? ref.slice(0, 7) : ref.replace(/^refs\/(heads|remotes|tags)\//, '')
+  SHA.test(ref) ? ref.slice(0, 7) : ref.replace(/^refs\/(heads|remotes|tags)\//, '')
 
 /** What a hard reset would otherwise lose. */
 interface Rescued {
@@ -96,6 +105,49 @@ export class Repo extends Writer implements RepoApi {
   signature = (sha: string) => readSignature(this.cwd, sha)
   rangeFiles = (from: string, to: string) => readRangeFiles(this.cwd, from, to)
   diff = (source: DiffSource, options: DiffOptions) => readDiff(this.cwd, source, options)
+
+  async pullChanges({ remote, baseSha, headSha }: PullSource): Promise<PullChanges> {
+    await this.fetchCommits(remote, [baseSha, headSha])
+    return this.changesSince(baseSha, headSha)
+  }
+
+  /** Compares with the place where the branches split. Work that was added to the target since is not part of the changes. */
+  private async changesSince(base: string, head: string): Promise<PullChanges> {
+    const from = await this.ask(['merge-base', safeRef(base), safeRef(head)], [0, 1])
+    if (from) return { from, to: head, files: await readRangeFiles(this.cwd, from, head) }
+    const partial = (await this.ask(['rev-parse', '--is-shallow-repository'])) === 'true'
+    return fail(
+      partial
+        ? 'This repository only has part of the history, so the changes cannot be worked out. Run "git fetch --unshallow" first.'
+        : 'These branches have no history in common'
+    )
+  }
+
+  async newChanges(base: string, head: string): Promise<NewChanges> {
+    if (![base, head].every((sha) => SHA.test(sha))) fail('These are not commits')
+    const [changes, { commits, hasMore }, message] = await Promise.all([
+      this.changesSince(base, head),
+      readLog(this.cwd, { from: [head], without: [base], limit: NEW_COMMITS, stashes: [] }),
+      this.ask(['log', '-1', '--format=%b', safeRef(head)])
+    ])
+    const total = hasMore ? Number(await this.ask(['rev-list', '--count', `${base}..${head}`])) : commits.length
+    return {
+      ...changes,
+      commits: commits.map(({ sha, subject, author, authorDate }) => ({ sha, subject, author, avatar: null, at: authorDate, checks: null })),
+      total,
+      message
+    }
+  }
+
+  /** Gets commits that no branch here leads to. Nothing that you can see in the repository changes. */
+  private async fetchCommits(remote: string, shas: string[]): Promise<void> {
+    if (!shas.every((sha) => SHA.test(sha))) fail('These are not commits')
+    const found = await runGit(['cat-file', '--batch-check'], { cwd: this.cwd, input: `${shas.join('\n')}\n` })
+    const missing = found.stdout.split('\n').flatMap((line) => (line.endsWith(' missing') ? [line.split(' ')[0]!] : []))
+    if (!missing.length) return
+    await this.remote(['fetch', '--progress', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', safeRef(remote), ...missing])
+  }
+
   blame = (path: string, rev: string | null) => readBlame(this.cwd, path, rev)
   fileHistory = (path: string, rev: string | null) => readFileHistory(this.cwd, path, rev)
   reflog = () => readReflog(this.cwd)
@@ -268,6 +320,22 @@ export class Repo extends Writer implements RepoApi {
 
   checkoutCommit(sha: string, changes: 'keep' | 'stash'): Promise<void> {
     return this.switchTo(`Checkout ${short(sha)}`, ['checkout', '--detach', safeRef(sha)], changes)
+  }
+
+  async checkoutPull({ remote, ref, sha, branch }: PullBranch, changes: 'keep' | 'stash'): Promise<void> {
+    await this.fetchCommits(remote, [sha])
+    const name = safeRef(branch)
+    if (await this.ask(['for-each-ref', '--format=%(refname)', `refs/heads/${name}`])) {
+      await this.checkout(name, changes)
+      // Commits of your own, or ones that were replaced since, are left for you to sort out.
+      return this.track(`Fast-forward ${name}`, 'keep', () => this.git(['merge', '--ff-only', safeRef(sha)], { okCodes: [0, 1, 128] }))
+    }
+    await this.switchTo(`Checkout ${name}`, ['checkout', '--no-track', '-b', name, safeRef(sha)], changes)
+    await this.enqueue(async () => {
+      // There is no branch for it on the remote. With this, git knows where Pull gets new commits from.
+      await this.git(['config', `branch.${name}.remote`, safeRef(remote)])
+      await this.git(['config', `branch.${name}.merge`, safeRef(ref)])
+    })
   }
 
   createBranch(name: string, start: string, checkout: boolean): Promise<void> {
@@ -649,14 +717,16 @@ export class Repo extends Writer implements RepoApi {
     return this.track('Pull', 'keep', async () => this.checkAutostash(await this.remote(['pull', '--progress', ...flags])))
   }
 
-  async push({ branch, force, publish }: PushInput): Promise<void> {
+  async push({ branch, force, publish, allow }: PushInput): Promise<void> {
     await this.enqueue(async () => {
       // The lease alone only checks that the last fetch is current, which a background fetch makes
       // true. The second flag also checks that the fetched commits were taken into this branch.
       const flags = force ? ['--force-with-lease', '--force-if-includes'] : []
       if (publish) {
         const target = `refs/heads/${safeRef(branch)}:refs/heads/${safeRef(publish.name)}`
-        await this.remote(['push', '--progress', ...flags, '-u', safeRef(publish.remote), target])
+        const track = publish.track !== false
+        await this.remote(['push', '--progress', ...flags, ...(track ? ['-u'] : []), safeRef(publish.remote), target])
+        if (track && publish.name !== branch) await this.allowPush(branch, `${publish.remote}/${publish.name}`)
         return
       }
       const [remote, merge, ownPush, defaultPush] = await Promise.all([
@@ -665,12 +735,32 @@ export class Repo extends Writer implements RepoApi {
         this.config(`branch.${branch}.pushRemote`),
         this.config('remote.pushDefault')
       ])
-      if (!remote || remote === '.' || !merge) throw gitError(`${branch} has no upstream branch`, 'no-upstream')
+      const noUpstream = !remote || remote === '.' || !merge
       // People who work on a fork pull from one remote and push to another, under the same name.
       const target = ownPush || defaultPush || remote
-      const name = target === remote ? merge : `refs/heads/${branch}`
-      await this.remote(['push', '--progress', ...flags, safeRef(target), `refs/heads/${branch}:${name}`])
+      // Commits of a pull request can be followed, but nobody can push to where they come from.
+      if (noUpstream || (target === remote && !merge.startsWith(HEADS))) throw gitError(`${branch} has no upstream branch`, 'no-upstream')
+      const name = target === remote ? merge.slice(HEADS.length) : branch
+      const upstream = `${remote}/${name}`
+      if (name !== branch && allow?.upstream !== upstream && !(await this.canPush(branch, upstream))) {
+        throw gitError(`${branch} follows ${upstream}, which has another name.`, 'other-name')
+      }
+      await this.remote(['push', '--progress', ...flags, safeRef(target), `${HEADS}${branch}:${HEADS}${name}`])
+      if (allow?.always && allow.upstream === upstream) await this.allowPush(branch, upstream)
     })
+  }
+
+  /**
+   * Whether a branch may be pushed to one with another name. It often follows `main` only because it
+   * was made from it, so git does not push there either, unless it is set up to.
+   */
+  private async canPush(branch: string, upstream: string): Promise<boolean> {
+    const [mode, allowed] = await Promise.all([this.config('push.default'), this.config(`branch.${branch}.${PUSHES_TO}`)])
+    return mode === 'upstream' || mode === 'tracking' || allowed === upstream
+  }
+
+  private async allowPush(branch: string, upstream: string): Promise<void> {
+    await this.git(['config', `branch.${branch}.${PUSHES_TO}`, upstream])
   }
 
   async addRemote(name: string, url: string): Promise<void> {

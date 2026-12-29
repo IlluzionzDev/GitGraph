@@ -15,7 +15,7 @@ import { getRepo, useApp, useRepo, useRepoPath } from '../../store/state'
 import { updateSettings } from '../../store/ui'
 import { Empty, FileTitle, IconButton } from '../bits'
 import { tip } from '../Tooltip'
-import { DiffLines } from './DiffLines'
+import { DiffLines, type DiffNotes } from './DiffLines'
 import { ImageDiff } from './ImageDiff'
 import { buildModel } from './model'
 
@@ -81,7 +81,19 @@ function shownText(payload: DiffPayload | null, diff: FileDiff | null): [string 
 
 const NOTHING: ReadonlySet<LineKey> = new Set()
 
-export function DiffView({ source, embedded }: { source: DiffSource; embedded?: boolean }) {
+interface DiffViewProps {
+  source: DiffSource
+  /** Leaves out the ways to other views. */
+  embedded?: boolean
+  /** Shown beside the name of the file, instead of where the diff is from. */
+  about?: string
+  /** Conversations about the lines. */
+  notes?: DiffNotes
+  /** More buttons for the bar above the diff. */
+  children?: ReactNode
+}
+
+export function DiffView({ source, embedded, about, notes, children }: DiffViewProps) {
   const path = useRepoPath()
   const split = useApp((s) => s.settings.diffSplit)
   const fontSize = useApp((s) => s.settings.diffFontSize)
@@ -170,9 +182,11 @@ export function DiffView({ source, embedded }: { source: DiffSource; embedded?: 
         picked={picked}
         onPick={setPicked}
         onAct={act}
+        notes={notes}
       />
     )
   }
+  const lines = payload && !payload.image && !payload.tooLarge && !payload.binary && (diff?.hunks.length ?? 0) > 0
 
   return (
     <div className={`diff ${fresh ? '' : 'is-stale'}`}>
@@ -184,7 +198,7 @@ export function DiffView({ source, embedded }: { source: DiffSource; embedded?: 
         )}
         <div className="view-title">
           <FileTitle path={source.path} />
-          <span className="muted">{describe(source)}</span>
+          <span className="muted">{about ?? describe(source)}</span>
         </div>
         <span className="file-stat">
           {additions > 0 && <span className="is-added">+{additions}</span>}
@@ -205,6 +219,7 @@ export function DiffView({ source, embedded }: { source: DiffSource; embedded?: 
             </>
           )
         )}
+        {children}
         <span className="head-divider" />
         <IconButton label={prefs.fullFile ? 'Show only changes' : 'Show full file'} hint={prefs.fullFile ? 'Hides the parts of the file that did not change.' : 'Also shows the parts of the file that did not change.'} active={prefs.fullFile} onClick={() => usePrefs.setState({ fullFile: !prefs.fullFile })}><FileText size={15} /></IconButton>
         <IconButton label="Ignore whitespace" hint={prefs.ignoreWhitespace ? 'On. Click to see changes to spaces and tabs again.' : 'Hides changes that only touch spaces and tabs.'} active={prefs.ignoreWhitespace} onClick={() => usePrefs.setState({ ignoreWhitespace: !prefs.ignoreWhitespace })}><Pilcrow size={15} /></IconButton>
@@ -216,6 +231,8 @@ export function DiffView({ source, embedded }: { source: DiffSource; embedded?: 
           </>
         )}
       </div>
+      {/* Without lines to put them below, they come first. */}
+      {payload && !lines && notes && notes.items.length > 0 && <div className="scroll note-list">{notes.items.map(({ id, node }) => <div key={id}>{node}</div>)}</div>}
       {body()}
     </div>
   )

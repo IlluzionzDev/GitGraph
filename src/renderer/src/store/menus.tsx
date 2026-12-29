@@ -2,6 +2,7 @@ import type { Commit, FileChange, RefInfo, RemoteInfo, StashInfo, WorktreeInfo }
 import { app } from '../lib/api'
 import { ignorePattern, plural, shortSha, splitPath } from '../lib/format'
 import * as actions from './actions'
+import { writePull } from './hosting'
 import { setSolo, setView, toggleHidden } from './navigate'
 import { openRepo } from './tabs'
 import { getApp, getRepo, type MenuItem } from './state'
@@ -39,7 +40,7 @@ export function combineItems(path: string, source: RefInfo, target: RefInfo): Me
     }
   }
   if (source.kind === 'local' && target.kind === 'remote' && target.name === source.upstream) {
-    items.push('separator', { label: `Push ${from} to ${to}`, run: () => void actions.push(path, from) })
+    items.push('separator', { label: `Push ${from} to ${to}`, run: () => void actions.push(path, from, { allow: { upstream: to, always: false } }) })
   }
   return items
 }
@@ -57,10 +58,13 @@ export function refMenu(path: string, ref: RefInfo): MenuItem[] {
     items.push({ label: ref.upstream && !ref.upstreamGone ? 'Push' : 'Publish…', run: () => void actions.push(path, ref.name) })
     if (isHead) {
       items.push({ label: 'Pull', disabled: !ref.upstream, run: () => void actions.pull(path) })
-      items.push({ label: 'Force push…', hint: 'Replaces the remote history with yours. Stops if the remote has commits that this branch never had.', danger: true, disabled: !ref.upstream, run: () => void actions.push(path, ref.name, true) })
+      items.push({ label: 'Force push…', hint: 'Replaces the remote history with yours. Stops if the remote has commits that this branch never had.', danger: true, disabled: !ref.upstream, run: () => void actions.push(path, ref.name, { force: true }) })
     } else if (ref.upstream && ref.behind > 0) {
       items.push({ label: `Fast-forward to ${ref.upstream}`, disabled: ref.ahead > 0, run: () => void actions.fastForward(path, ref.name, ref.upstream!) })
     }
+  }
+  if (ref.kind !== 'tag' && remotes.length > 0) {
+    items.push({ label: 'New pull request…', hint: `Asks for ${ref.name} to be merged into another branch on GitHub.`, run: () => writePull(path, ref.full) })
   }
   if (!isHead && current) items.push('separator', ...combineItems(path, ref, current).filter((i) => i !== 'separator').slice(0, 3))
   if (!isHead && current && ref.kind !== 'tag') {
@@ -74,7 +78,7 @@ export function refMenu(path: string, ref: RefInfo): MenuItem[] {
   if (ref.kind === 'local') {
     items.push(
       { label: 'Add worktree for this branch…', hint: ref.worktree ? `Already checked out in ${ref.worktree}.` : 'Checks it out in its own folder, so you can work on both branches at once.', disabled: Boolean(ref.worktree), run: () => void actions.addWorktree(path, ref) },
-      { label: 'Set upstream…', hint: 'Chooses the remote branch that Pull and Push use.', run: () => void actions.setUpstream(path, ref) },
+      { label: 'Set upstream…', hint: 'Chooses the remote branch that Pull and Push use. Push asks first if it has another name.', run: () => void actions.setUpstream(path, ref) },
       { label: 'Rename…', run: () => void actions.renameBranch(path, ref) }
     )
   }

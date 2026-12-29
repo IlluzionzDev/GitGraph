@@ -81,7 +81,7 @@ async function explain(
   if (await options.onError?.(info)) return
   const conflicts = getRepo(path)?.status.conflicts.length ?? 0
   if (info.code === 'conflict' && conflicts > 0) {
-    patchRepo(path, { selection: [WIP], view: { kind: 'graph' } })
+    patchRepo(path, { section: 'code', selection: [WIP], view: { kind: 'graph' } })
     toast('warning', `${plural(conflicts, 'file')} ${conflicts === 1 ? 'has' : 'have'} conflicts`, {
       detail: 'Resolve them in the panel on the right, then continue.'
     })

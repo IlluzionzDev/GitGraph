@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import type { GraphLayout } from '../../../shared/graph'
 import type { ConflictPick } from '../../../shared/conflict'
 import type { History } from '../../../shared/history'
+import type { PipelineQuery, PullQuery } from '../../../shared/provider'
 import {
   DEFAULT_SETTINGS,
   type ActivityEntry,
@@ -70,6 +71,52 @@ export interface Search {
   position: number
 }
 
+/** The parts of a repository, as they are listed at the side of the window. */
+export type Section = 'code' | 'pulls' | 'pipelines'
+
+export interface PullPlace {
+  number: number
+  tab: 'overview' | 'files' | 'commits'
+  /** The file that is open under Files. */
+  file: string | null
+  /** The only commit whose changes are shown there. Null for all of them. */
+  commit: string | null
+  /** The conversation to scroll to. */
+  thread: string | null
+}
+
+/** The pull request that is being written, and what of it is on screen. */
+export interface NewPullPlace extends Pick<PullPlace, 'tab' | 'file' | 'commit'> {
+  /** The full name of the branch with the changes. Empty when none is checked out. */
+  head: string
+}
+
+/** What someone has filled in for a new pull request. Null where they left it as suggested. */
+export interface PullDraft {
+  base: string | null
+  /** The remote to push the branch to. */
+  to: string | null
+  title: string | null
+  body: string | null
+  /** The name of the template. Empty for none. */
+  template: string | null
+  draft: boolean
+  editable: boolean
+}
+
+/** What is open under Pull requests and Pipelines. */
+export interface Hosted {
+  /** The project that was chosen. Null for the most likely one. */
+  slug: string | null
+  pullQuery: PullQuery
+  pull: PullPlace | null
+  newPull: NewPullPlace | null
+  /** Pull requests that were not opened yet, by the full name of their branch. */
+  pullDrafts: Record<string, PullDraft>
+  pipelineQuery: PipelineQuery
+  pipeline: { id: number; job: number | null } | null
+}
+
 export interface RepoTab extends History {
   path: string
   name: string
@@ -89,6 +136,8 @@ export interface RepoTab extends History {
   /** Selected commits, oldest click first. WIP selects the working tree. */
   selection: string[]
   view: View
+  section: Section
+  hosted: Hosted
   busy: string | null
   progress: string
   search: Search
@@ -101,6 +150,18 @@ export interface RepoTab extends History {
 
 export const EMPTY_SEARCH: Search = { query: '', running: false, results: null, matches: new Set(), position: 0 }
 export const EMPTY_DRAFT: Draft = { summary: '', body: '', amend: null, loaded: null, noVerify: false }
+
+export const EMPTY_PULL_DRAFT: PullDraft = { base: null, to: null, title: null, body: null, template: null, draft: false, editable: true }
+
+export const EMPTY_HOSTED: Hosted = {
+  slug: null,
+  pullQuery: { state: 'open', who: 'all', text: '' },
+  pull: null,
+  newPull: null,
+  pullDrafts: {},
+  pipelineQuery: { workflow: null, branch: null, state: 'all' },
+  pipeline: null
+}
 
 export const EMPTY_REPO: RepoTab = {
   path: '',
@@ -129,6 +190,8 @@ export const EMPTY_REPO: RepoTab = {
   solo: [],
   selection: [],
   view: { kind: 'graph' },
+  section: 'code',
+  hosted: EMPTY_HOSTED,
   busy: null,
   progress: '',
   search: EMPTY_SEARCH,

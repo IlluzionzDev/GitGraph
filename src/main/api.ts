@@ -4,13 +4,15 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { app, clipboard, dialog, ipcMain, nativeTheme, shell, type BrowserWindow } from 'electron'
-import { APP_METHODS, REPO_METHODS, type AppApi, type AppEvents, type CallResult, type RepoApi } from '../shared/ipc'
+import { APP_METHODS, PROVIDER_METHODS, REPO_METHODS, type AppApi, type AppEvents, type CallResult, type RepoApi } from '../shared/ipc'
+import type { ProjectRef } from '../shared/provider'
 import type { ActivityEntry } from '../shared/types'
 import type { AskpassServer } from './askpass'
 import type { Environment } from './environment'
 import { GitError, runGit, safeRef } from './git/exec'
 import { resolveRepo } from './git/paths'
 import { Repo } from './git/repo'
+import type { Providers } from './providers'
 import type { SettingsStore } from './settings'
 import type { Terminals } from './terminal'
 import { RepoWatcher } from './watcher'
@@ -24,6 +26,7 @@ interface Services {
   terminals: Terminals
   activity: ActivityEntry[]
   environment: Environment
+  providers: Providers
   emit: Emit
 }
 
@@ -63,7 +66,7 @@ export interface Api {
   dispose: () => Promise<void>
 }
 
-export function registerApi({ window, settings, askpass, terminals, activity, environment, emit }: Services): Api {
+export function registerApi({ window, settings, askpass, terminals, activity, environment, providers, emit }: Services): Api {
   const open = new Map<string, { repo: Repo; watcher: RepoWatcher }>()
   /** Repositories whose tab has closed while they were still busy. */
   const finishing = new Map<string, Repo>()
@@ -161,6 +164,7 @@ export function registerApi({ window, settings, askpass, terminals, activity, en
       const entry = open.get(path)
       if (!entry) return
       entry.watcher.close()
+      providers.close(path)
       open.delete(path)
       finishing.set(path, entry.repo)
       void entry.repo.idle().then(() => finishing.delete(path))
@@ -192,7 +196,16 @@ export function registerApi({ window, settings, askpass, terminals, activity, en
     terminalOpen: async (cwd, cols, rows) => terminals.create(cwd, cols, rows),
     terminalWrite: async (id, data) => terminals.write(id, data),
     terminalResize: async (id, cols, rows) => terminals.resize(id, cols, rows),
-    terminalClose: async (id) => terminals.close(id)
+    terminalClose: async (id) => terminals.close(id),
+    async openLink(url) {
+      // Anything else could start a program.
+      if (!URL.canParse(url) || !['https:', 'http:', 'mailto:'].includes(new URL(url).protocol)) throw new Error(`Cannot open ${url}`)
+      await shell.openExternal(url)
+    },
+    projects: (remotes) => providers.projects(remotes),
+    account: () => providers.account(),
+    signIn: (_provider, token) => providers.signIn(token),
+    signOut: () => providers.signOut()
   }
 
   /** Runs one call from the interface, once the programs it may need can be found. */
@@ -215,6 +228,12 @@ export function registerApi({ window, settings, askpass, terminals, activity, en
       const entry = open.get(path)
       if (!entry) throw new Error('This repository is not open')
       return (entry.repo as unknown as Methods)[method]!(...args)
+    })
+  )
+  ipcMain.handle('provider', (event, path: string, project: ProjectRef, method: string, args: unknown[]) =>
+    answer(method, PROVIDER_METHODS, event, () => {
+      if (!open.has(path)) throw new Error('This repository is not open')
+      return (providers.project(path, project) as unknown as Methods)[method]!(...args)
     })
   )
 

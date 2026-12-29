@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildPatch, changedRanges, hunkKeys, lineKey, parseDiff } from '../../src/shared/diff'
+import { buildModel, lineFinder, rangeBetween } from '../../src/renderer/src/components/diff/model'
 import { parseConflicts, resolveConflicts } from '../../src/shared/conflict'
 
 const PATCH = `diff --git a/f.txt b/f.txt
@@ -85,5 +86,30 @@ describe('conflicts', () => {
     expect(segments[1]).toMatchObject({ ours: ['x'], base: ['b'], theirs: ['y', 'z'] })
     expect(resolveConflicts(segments, { 0: [{ side: 'theirs', line: 1 }, { side: 'ours', line: 0 }] })).toBe('a\nz\nx\nend\n')
     expect(resolveConflicts(segments, {})).toBe('a\nend\n')
+  })
+})
+
+describe('commenting on lines', () => {
+  const text = `@@ -1,9 +1,9 @@\n one\n two\n three\n four\n-five\n+FIVE\n six\n seven\n eight\n nine\n@@ -20,1 +20,2 @@\n twenty\n+more\n`
+  const diff = parseDiff(text)
+
+  it('finds lines by their number on each side', () => {
+    const { rows } = buildModel(diff, false, false, 4)
+    const { find, rowOf, canComment } = lineFinder(diff, rows)
+    expect(find('old', 5)).toEqual({ hunk: 0, index: 4, side: 'old' })
+    expect(find('new', 5)).toEqual({ hunk: 0, index: 5, side: 'new' })
+    expect(rows[rowOf('new', 21)]).toMatchObject({ kind: 'line', hunk: 1, index: 1 })
+    expect([find('new', 12), rowOf('new', 12), rowOf('new', null)]).toEqual([null, -1, -1])
+    // GitHub refuses comments further than three lines from a change.
+    expect(diff.hunks[0]!.lines.map((_, i) => canComment(0, i))).toEqual([false, true, true, true, true, true, true, true, true, false])
+  })
+
+  it('puts a range in order, and keeps it in one piece', () => {
+    const { find } = lineFinder(diff, buildModel(diff, true, false, 4).rows)
+    const [two, old, late] = [find('new', 2)!, find('old', 5)!, find('new', 21)!]
+    const range = { startSide: 'new', startLine: 2, side: 'old', line: 5 }
+    expect(rangeBetween(diff, two, old)).toEqual(range)
+    expect(rangeBetween(diff, old, two)).toEqual(range)
+    expect(rangeBetween(diff, two, late)).toBeNull()
   })
 })

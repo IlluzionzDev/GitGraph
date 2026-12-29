@@ -2,9 +2,13 @@
 
 A desktop Git client built around a visual commit graph, for macOS, Windows and Linux.
 
-It runs entirely on your machine. There are no accounts, no telemetry and no hosted services. The
-only network traffic is what `git` does when you fetch, pull, push or clone. GitGraph also fetches the
-open repository from its own remotes every minute, which you can slow down or turn off in Settings.
+It runs entirely on your machine, with no GitGraph account, no telemetry and no servers of its own.
+The network is only used for two things:
+
+- What `git` does when you fetch, pull, push or clone. GitGraph also fetches the open repository from
+  its own remotes every minute, which you can slow down or turn off in Settings.
+- GitHub, if you open the pull requests or pipelines of a repository. It is only asked while you are
+  looking at them.
 
 ## Showcase
 
@@ -67,6 +71,24 @@ Then choose to merge, squash, fast-forward or rebase.
 
 </td>
 </tr>
+<tr>
+<td width="50%" valign="top">
+
+**Review pull requests**<br>
+Read the changes, comment on lines, then approve and merge.
+
+<img src="docs/screenshots/pull-request.webp" alt="The files of a pull request, with a conversation between two people under one of the lines">
+
+</td>
+<td width="50%" valign="top">
+
+**Watch your pipelines**<br>
+See which step each one is on, and why it failed.
+
+<img src="docs/screenshots/pipelines.webp" alt="A list of pipelines, and the jobs, steps and log of one that failed">
+
+</td>
+</tr>
 </table>
 
 It comes with a light theme too, and a terminal that opens in your repository.
@@ -110,10 +132,24 @@ compiler.
 - **Diffs:** unified or split, with syntax highlighting, image comparison, blame and file history.
 - **History:** interactive rebase, cherry-pick, revert, reset, amend, patches and reflog.
 - **Conflicts:** pick lines from either side and edit the result before saving.
+- **Pull requests:** list, filter and search them. Read the conversation, checks and changes, comment
+  on lines, send a review, check out and merge. Open new ones, and look through the changes before
+  you do.
+- **Pipelines:** GitHub Actions with live jobs and steps, and logs you can search. Cancel a run, or
+  run it again.
 - **Safety:** undo and redo for git actions. Discarded changes can be brought back, and untracked
   files go to the trash.
 - **Everything else:** remotes, tags, worktrees, submodules, a built-in terminal, and a log of every
   git command the app runs.
+
+## Connect to GitHub
+
+Open **PRs** or **Pipelines** on the left of a repository that has a remote on github.com. If you use
+the [GitHub command line tool](https://cli.github.com), GitGraph uses its login and there is nothing to
+set up. Otherwise it asks for a personal access token, which is encrypted with the keychain of your
+system.
+
+GitHub Enterprise Server and other hosts are not supported yet.
 
 ## Shortcuts
 
@@ -131,11 +167,15 @@ command by name.
 | `C`, then `⌘↩` | Write a message, then commit |
 | `⌘⇧↩` | Stage everything and commit |
 | `⌘B` | Create a branch |
+| `⌘N` | New pull request |
 | `⌘L` / `⌘⇧L` / `⌘⇧P` | Fetch / pull / push |
 | `⌘Z` / `⌘⇧Z` | Undo / redo the last git action |
 | `⌘⇧H` | Stash changes |
 | `H` / `W` | Go to the current commit / uncommitted changes |
 | `` ⌃` `` | Terminal |
+| `Alt+1` / `Alt+2` / `Alt+3` | Code / pull requests / pipelines |
+| `O` / `F` / `C` | Overview or description, files or commits of a pull request |
+| `M` | Mark a file of a pull request as viewed and go on to the next |
 
 ## Develop
 

@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { MOD, expect, file, menuItem, row, test } from './app'
 
 test('shows the graph, commit details and a highlighted diff', async ({ repo, launch }) => {
@@ -129,4 +130,55 @@ test('shows untracked files inside a stash', async ({ repo, launch }) => {
   await expect(file(page, 'Changed files', 'a.txt')).toBeVisible()
   await file(page, 'Changed files', 'brand new.txt').click()
   await expect(page.locator('.code-half.is-add')).toContainText('only in the stash')
+})
+
+test('asks where to push a branch that follows main', async ({ dir, repo, launch }) => {
+  const first = repo.commit('first')
+  const origin = join(dir, 'origin.git')
+  repo.git('init', '-q', '--bare', '-b', 'main', origin)
+  repo.git('remote', 'add', 'origin', origin)
+  repo.git('push', '-q', '-u', 'origin', 'main')
+  repo.git('checkout', '-q', '-b', 'feature', 'origin/main')
+  const work = repo.commit('work')
+  const there = (): string => repo.git('ls-remote', '--heads', origin).replaceAll('\t', ' ')
+  const { page } = await launch([repo.root])
+  const push = page.getByRole('button', { name: /\bPush$/ })
+  const dialog = page.getByRole('dialog')
+
+  await push.click()
+  await expect(dialog).toContainText('It follows origin/main, so its commits would be added there.')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(there()).toBe(`${first} refs/heads/main`)
+
+  await push.click()
+  await dialog.getByRole('button', { name: 'Publish…' }).click()
+  await expect(dialog).toContainText('instead of origin/main')
+  await dialog.getByRole('button', { name: 'Publish', exact: true }).click()
+  await expect(page.getByText('Published feature to origin')).toBeVisible()
+  expect(there()).toBe(`${work} refs/heads/feature\n${first} refs/heads/main`)
+
+  // It has a branch of its own now, so there is nothing left to ask.
+  const more = repo.commit('more')
+  await expect(row(page, 'more')).toBeVisible()
+  await push.click()
+  await expect(page.getByText('Pushed feature')).toBeVisible()
+  expect(there()).toBe(`${more} refs/heads/feature\n${first} refs/heads/main`)
+})
+
+test('pushes to main from another branch only when told to', async ({ dir, repo, launch }) => {
+  repo.commit('first')
+  const origin = join(dir, 'origin.git')
+  repo.git('init', '-q', '--bare', '-b', 'main', origin)
+  repo.git('remote', 'add', 'origin', origin)
+  repo.git('push', '-q', '-u', 'origin', 'main')
+  repo.git('checkout', '-q', '-b', 'feature', 'origin/main')
+  const work = repo.commit('work')
+  const { page } = await launch([repo.root])
+  await page.getByRole('button', { name: /\bPush$/ }).click()
+  await page.getByLabel('Do not ask again for feature').check()
+  await page.getByRole('button', { name: 'Push to origin/main' }).click()
+  await expect(page.getByText('Pushed feature')).toBeVisible()
+  expect(repo.git('ls-remote', '--heads', origin)).toBe(`${work}\trefs/heads/main`)
+  expect(repo.git('config', 'branch.feature.gitgraph-pushes-to')).toBe('origin/main')
 })

@@ -51,10 +51,9 @@ export const Code = memo(function Code({ line, side, selected, selectable, dataK
   const source = line.kind === 'del' || side === 'old' ? before : after
   const number = line.kind === 'del' || side === 'old' ? line.oldLine : line.newLine
   const text = line.text.endsWith('\r') ? line.text.slice(0, -1) : line.text
-  const changed = line.kind !== 'context'
   return (
     <div className={`code-half is-${line.kind} ${selected ? 'is-picked' : ''}`}>
-      <div className={`gutter ${selectable && changed ? 'is-selectable' : ''}`} data-key={selectable && changed ? dataKey : undefined}>
+      <div className={`gutter ${selectable ? 'is-selectable' : ''}`} data-key={selectable ? dataKey : undefined} data-side={selectable ? side : undefined}>
         {side === 'both' && <span>{line.oldLine}</span>}
         <span>{side === 'old' ? line.oldLine : line.newLine}</span>
         <i>{line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ''}</i>

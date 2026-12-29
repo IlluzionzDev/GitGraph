@@ -1,4 +1,6 @@
-import type { PullMode, RemoteInfo } from '../../../../shared/types'
+import type { PushInput } from '../../../../shared/ipc'
+import type { PullMode, RefInfo, RemoteInfo } from '../../../../shared/types'
+import { otherUpstream } from '../../lib/branches'
 import { refNameProblem } from '../../lib/format'
 import { getApp, getRepo, type Field, type RepoTab } from '../state'
 import { ask, confirm, toast } from '../ui'
@@ -35,21 +37,36 @@ export async function pull(path: string, mode: PullMode = getApp().settings.pull
   })
 }
 
-export async function push(path: string, branch?: string, force = false): Promise<void> {
-  const name = branch ?? getRepo(path)?.meta.head.branch
-  if (!name) return toast('info', 'Check out a branch before pushing')
-  if (force) {
-    const body = `This replaces the remote history of ${name}. It stops if the remote has commits that your branch never had.`
+type PushOptions = Pick<PushInput, 'force' | 'allow'>
+
+const localBranch = (repo: RepoTab | null, name: string): RefInfo | undefined => repo?.meta.refs.find((r) => r.kind === 'local' && r.name === name)
+
+export async function push(path: string, branch?: string, options: PushOptions = {}): Promise<void> {
+  const repo = getRepo(path)
+  const name = branch ?? repo?.meta.head.branch
+  if (!repo || !name) return toast('info', 'Check out a branch before pushing')
+  if (options.force) {
+    const ref = localBranch(repo, name)
+    const other = ref && otherUpstream(repo.meta, ref)
+    const body = `This replaces the remote history of ${name}${other ? `, which follows ${other}` : ''}. It stops if the remote has commits that your branch never had.`
     if (!(await confirm(`Force push ${name}?`, body, 'Force push', 'danger'))) return
   }
-  await run(path, `Pushing ${name}`, (api) => api.push({ branch: name, force }), {
+  await sendBranch(path, name, options)
+}
+
+async function sendBranch(path: string, name: string, options: PushOptions): Promise<void> {
+  await run(path, `Pushing ${name}`, (api) => api.push({ branch: name, ...options }), {
     success: `Pushed ${name}`,
     onError: async (error) => {
       if (error.code === 'no-upstream') {
         await publish(path, name)
         return true
       }
-      if (error.code !== 'non-fast-forward' || force) return false
+      if (error.code === 'other-name') {
+        await chooseTarget(path, name, options.force)
+        return true
+      }
+      if (error.code !== 'non-fast-forward' || options.force) return false
       const result = await ask({
         title: 'The remote has commits you do not have',
         body: `Pull them into ${name} first, or replace the remote history with yours.`,
@@ -59,21 +76,41 @@ export async function push(path: string, branch?: string, force = false): Promis
         ]
       })
       if (result?.action === 'pull') await pull(path)
-      if (result?.action === 'force') await push(path, name, true)
+      if (result?.action === 'force') await push(path, name, { ...options, force: true })
       return true
     }
   })
 }
 
+/** Asks where a branch goes that follows one with another name, often because it was made from that. */
+async function chooseTarget(path: string, name: string, force?: boolean): Promise<void> {
+  const upstream = localBranch(getRepo(path), name)?.upstream
+  if (!upstream) return publish(path, name)
+  const effect = force ? 'its commits would replace the ones there' : 'its commits would be added there'
+  const result = await ask({
+    title: `Where should ${name} go?`,
+    body: `It follows ${upstream}, so ${effect}. Publish it to give it a remote branch of its own.`,
+    fields: [{ name: 'always', label: `Do not ask again for ${name}`, type: 'checkbox', value: false }],
+    actions: [
+      { id: 'upstream', label: `${force ? 'Force push' : 'Push'} to ${upstream}`, kind: force ? 'danger' : 'plain' },
+      { id: 'publish', label: 'Publish…', kind: 'primary' }
+    ]
+  })
+  if (result?.action === 'publish') await publish(path, name)
+  if (result?.action === 'upstream') await sendBranch(path, name, { force, allow: { upstream, always: result.values.always === true } })
+}
+
 export async function publish(path: string, branch: string): Promise<void> {
-  const remotes = getRepo(path)?.meta.remotes ?? []
+  const repo = getRepo(path)
+  const remotes = repo?.meta.remotes ?? []
   if (remotes.length === 0) {
     toast('info', 'Add a remote before pushing')
     return addRemote(path)
   }
+  const upstream = localBranch(repo, branch)?.upstream
   const result = await ask({
     title: `Publish ${branch}`,
-    body: 'This branch is not on a remote yet.',
+    body: upstream ? `It follows the new branch from then on, instead of ${upstream}.` : 'This branch is not on a remote yet.',
     fields: [
       {
         name: 'remote',
@@ -87,13 +124,27 @@ export async function publish(path: string, branch: string): Promise<void> {
     actions: [{ id: 'ok', label: 'Publish', kind: 'primary' }]
   })
   if (!result) return
-  const target = { remote: String(result.values.remote), name: String(result.values.name).trim() }
-  await run(path, `Publishing ${branch}`, (api) => api.push({ branch, publish: target }), {
-    success: `Published ${branch} to ${target.remote}`
-  })
+  const target = { remote: String(result.values.remote), name: String(result.values.name).trim(), track: true }
+  await pushTo(path, branch, target, { success: `Published ${branch} to ${target.remote}` })
 }
 
-const remoteFields = (repo: RepoTab, remote?: RemoteInfo): Field[] => {
+/** Pushes a branch to one place, whatever it follows. Returns whether its commits are there now. */
+export async function pushTo(path: string, branch: string, target: { remote: string; name: string; track: boolean }, { force = false, success }: { force?: boolean; success?: string } = {}): Promise<boolean> {
+  let forced = false
+  const pushed = await run(path, `Pushing ${branch}`, (api) => api.push({ branch, publish: target, force }), {
+    success,
+    onError: async (error) => {
+      if (error.code !== 'non-fast-forward' || force) return false
+      const there = `${target.remote}/${target.name}`
+      const body = `Pull them into ${branch} first, or replace the history of ${there} with yours.`
+      if (await confirm(`${there} has commits that are not in ${branch}`, body, 'Force push', 'danger')) forced = await pushTo(path, branch, target, { force: true, success })
+      return true
+    }
+  })
+  return pushed || forced
+}
+
+const remoteFields = (repo: RepoTab, remote?: Pick<RemoteInfo, 'name' | 'fetchUrl'>): Field[] => {
   const taken = new Set(repo.meta.remotes.map((r) => r.name).filter((name) => name !== remote?.name))
   return [
     { name: 'name', label: 'Name', value: remote?.name ?? (taken.has('origin') ? '' : 'origin'), validate: (v) => refNameProblem(v.trim(), taken) },
@@ -101,10 +152,10 @@ const remoteFields = (repo: RepoTab, remote?: RemoteInfo): Field[] => {
   ]
 }
 
-export async function addRemote(path: string): Promise<void> {
+export async function addRemote(path: string, suggested?: Pick<RemoteInfo, 'name' | 'fetchUrl'>): Promise<void> {
   const repo = getRepo(path)
   if (!repo) return
-  const result = await ask({ title: 'Add a remote', fields: remoteFields(repo), actions: [{ id: 'ok', label: 'Add remote', kind: 'primary' }] })
+  const result = await ask({ title: 'Add a remote', fields: remoteFields(repo, suggested), actions: [{ id: 'ok', label: 'Add remote', kind: 'primary' }] })
   if (!result) return
   const [name, url] = [String(result.values.name).trim(), String(result.values.url).trim()]
   const added = await run(path, `Adding ${name}`, (api) => api.addRemote(name, url))

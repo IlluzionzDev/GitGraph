@@ -9,6 +9,7 @@ import { AskpassServer } from './askpass'
 import { Environment } from './environment'
 import { configureGit } from './git/exec'
 import { buildMenu } from './menu'
+import { Providers } from './providers'
 import { SettingsStore } from './settings'
 import { Terminals } from './terminal'
 
@@ -62,9 +63,11 @@ const TYPES: Record<string, string> = {
 }
 
 /** Serves the built UI, and blocks every request that is not for the app itself. */
-function lockDownNetwork(): void {
+function lockDownNetwork(providers: Providers): void {
   protocol.handle('app', async (request) => {
-    const path = decodeURIComponent(new URL(request.url).pathname)
+    const { pathname, searchParams } = new URL(request.url)
+    if (pathname === '/image') return providers.image(searchParams.get('from') ?? '')
+    const path = decodeURIComponent(pathname)
     const file = normalize(join(RENDERER, path === '/' ? 'index.html' : path))
     if (!file.startsWith(RENDERER + sep)) return new Response(null, { status: 403 })
     try {
@@ -141,7 +144,8 @@ else {
 
   void app.whenReady().then(() => {
     pendingPath ??= folderFromArgs(process.argv, process.cwd())
-    lockDownNetwork()
+    const providers = new Providers(environment, app.getPath('userData'), process.env.GITGRAPH_GITHUB_API)
+    lockDownNetwork(providers)
     const settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'))
     const activity: ActivityEntry[] = []
     const askpass = new AskpassServer(join(app.getPath('userData'), 'askpass'), (request) => emit('prompt', request))
@@ -160,7 +164,7 @@ else {
       (id, data) => emit('terminal-data', { id, data }),
       (id) => emit('terminal-exit', { id })
     )
-    const api = registerApi({ window: () => window, settings, askpass, terminals, activity, environment, emit })
+    const api = registerApi({ window: () => window, settings, askpass, terminals, activity, environment, providers, emit })
     // The window takes a moment to load. Git can use that time.
     const { activeTab } = settings.get()
     if (activeTab) api.prepare(activeTab)

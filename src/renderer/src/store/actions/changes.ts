@@ -100,7 +100,7 @@ export async function commitStaged(path: string, options: { stageAll?: boolean; 
 
 export function focusCommitMessage(path: string): void {
   setApp({ details: true })
-  patchRepo(path, (repo) => ({ selection: [WIP], view: repo.view.kind === 'diff' ? repo.view : { kind: 'graph' } }))
+  patchRepo(path, (repo) => ({ section: 'code', selection: [WIP], view: repo.view.kind === 'diff' ? repo.view : { kind: 'graph' } }))
   requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[data-commit-summary]')?.focus())
 }
 

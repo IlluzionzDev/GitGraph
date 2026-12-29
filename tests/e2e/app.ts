@@ -7,6 +7,8 @@ import type { Settings } from '../../src/shared/types'
 
 // The machine's own git settings can convert line endings or answer password prompts.
 const GIT_ENV = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+/** Nothing answers here. Keeps the tests away from GitHub, and from the login of whoever runs them. */
+const NO_GITHUB = { GITGRAPH_GITHUB_API: 'http://127.0.0.1:9', GITGRAPH_GITHUB_TOKEN: '' }
 const ROOT = join(import.meta.dirname, '../..')
 // Tests run in a hidden window, so that they are not in the way. On Windows and Linux such a window
 // can stop drawing, which clicks wait for. Build machines show it, also when another one covers it.
@@ -66,7 +68,7 @@ export interface Launched {
 interface Fixtures {
   dir: string
   repo: TestRepo
-  launch: (paths?: string[], settings?: Partial<Settings>) => Promise<Launched>
+  launch: (paths?: string[], settings?: Partial<Settings>, env?: Record<string, string>) => Promise<Launched>
 }
 
 export const test = base.extend<Fixtures>({
@@ -82,7 +84,7 @@ export const test = base.extend<Fixtures>({
   launch: async ({ dir }, use) => {
     const running: ElectronApplication[] = []
     const profile = join(dir, 'profile')
-    await use(async (paths, settings) => {
+    await use(async (paths, settings, env) => {
       if (paths) {
         mkdirSync(profile, { recursive: true })
         writeFileSync(join(profile, 'settings.json'), JSON.stringify({ openTabs: paths, activeTab: paths[0] ?? null, ...settings }))
@@ -94,10 +96,12 @@ export const test = base.extend<Fixtures>({
         env: {
           ...(process.env as Record<string, string>),
           ...GIT_ENV,
+          ...NO_GITHUB,
           SHELL: '/bin/sh',
           GITGRAPH_USER_DATA: profile,
           GITGRAPH_HIDDEN: SHOWN ? '' : '1',
-          GITGRAPH_SKIP_SHELL_ENV: '1'
+          GITGRAPH_SKIP_SHELL_ENV: '1',
+          ...env
         }
       })
       running.push(app)

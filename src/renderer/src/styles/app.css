@@ -248,6 +248,14 @@ kbd {
 .search .icon-button { width: 21px; height: 21px; }
 .search-count { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; padding-right: 3px; white-space: nowrap; }
 
+.repository { flex: 1; min-height: 0; display: flex; }
+.section { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.rail { flex: none; width: 66px; display: flex; flex-direction: column; gap: 4px; padding: 8px 6px; background: var(--chrome); border-right: 1px solid var(--line); }
+.rail button { display: grid; justify-items: center; gap: 4px; padding: 9px 0 7px; border-radius: var(--radius); color: var(--muted); font-size: 11px; font-weight: 500; }
+.rail button:hover { background: var(--hover); color: var(--strong); }
+.rail button.is-active { background: var(--select); color: var(--strong); }
+.rail button.is-active svg { color: var(--accent); }
+
 .workspace { flex: 1; min-height: 0; display: flex; }
 /* The side panels give way when the window is too narrow for the middle one. */
 .workspace > aside { flex: 0 1 auto; background: var(--panel); min-width: 0; display: flex; flex-direction: column; }
@@ -364,6 +372,7 @@ kbd {
 .file-section { flex: 1 1 0; min-height: 70px; display: flex; flex-direction: column; border-bottom: 1px solid var(--line); }
 .file-list { flex: 1; overflow-x: hidden; }
 .file-row { position: absolute; inset-inline: 0; display: flex; align-items: center; gap: 7px; padding-right: 8px; }
+.file-row.is-done .file-name { opacity: 0.5; }
 .file-row.is-static { position: relative; padding-left: 10px; height: 27px; }
 .file-row:hover { background: var(--hover); }
 .file-row.is-selected { background: var(--select); }
@@ -443,6 +452,10 @@ kbd {
 .is-split .code-scroll > div { width: calc(100% + max(0px, var(--columns) * 1ch + 24px + var(--gutter) - 50%)); }
 .overview { position: relative; border-left: 1px solid var(--line); }
 .overview i { position: absolute; inset-inline: 2px; background: var(--accent); opacity: 0.75; border-radius: 1px; }
+/* Conversations between the lines. They scroll with the lines, but not sideways. */
+.note-box { position: absolute; inset-inline: 0; font-family: var(--font); font-size: 13px; line-height: 1.45; border-block: 1px solid var(--line); background: var(--panel); }
+.is-reviewed .gutter.is-selectable:hover i { background: var(--accent); color: var(--on-accent); border-radius: 3px; font-size: 0; }
+.is-reviewed .gutter.is-selectable:hover i::before { content: '+'; font-size: 12px; font-weight: 700; }
 .change-steps { position: absolute; right: 26px; bottom: 20px; display: flex; background: var(--raised); border-radius: var(--radius); box-shadow: var(--shadow); }
 .image-diff { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 16px; }
 .image-diff figure { min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; }

@@ -1,7 +1,37 @@
+import { useState } from 'react'
 import type { Settings } from '../../../../shared/types'
+import { signOut } from '../../store/actions'
+import { useAccount } from '../../store/hosting'
 import { setApp, useApp } from '../../store/state'
 import { updateSettings } from '../../store/ui'
+import { TokenForm } from '../hosting/Connect'
 import { Modal } from './Modal'
+
+/** Who is signed in to GitHub, and how. */
+function GitHub() {
+  const { value: account, error } = useAccount()
+  const [entering, setEntering] = useState(false)
+  if (error) return <p className="muted">{error.message}</p>
+  if (!account && entering) return <TokenForm />
+  if (!account) {
+    return (
+      <div className="setting">
+        <span>Not signed in<span className="field-note">For pull requests and pipelines. The login of the <code>gh</code> command is used when there is one.</span></span>
+        <button type="button" className="button is-small" onClick={() => setEntering(true)}>Enter a token</button>
+      </div>
+    )
+  }
+  const { login, source, kept } = account
+  return (
+    <div className="setting">
+      <span>
+        {login ? `Signed in as ${login}` : 'Signed in'}
+        <span className="field-note">{source === 'cli' ? 'With the login of the GitHub command line tool.' : kept ? 'With a token that you entered.' : 'With a token that you entered, until GitGraph closes.'}</span>
+      </span>
+      {source === 'token' && <button type="button" className="button is-small" onClick={() => void signOut()}>Sign out</button>}
+    </div>
+  )
+}
 
 export function SettingsDialog() {
   const settings = useApp((s) => s.settings)
@@ -36,7 +66,11 @@ export function SettingsDialog() {
       <section>
         <h3>Git</h3>
         {choice('pullMode', 'Pull button', [['ff-only', 'Fast-forward only'], ['merge', 'Merge'], ['rebase', 'Rebase']])}
-        {choice('autoFetchMinutes', 'Fetch in the background', [[0, 'Never'], [1, 'Every minute'], [5, 'Every 5 minutes'], [15, 'Every 15 minutes'], [60, 'Every hour']], 'The only network use that you do not start yourself.')}
+        {choice('autoFetchMinutes', 'Fetch in the background', [[0, 'Never'], [1, 'Every minute'], [5, 'Every 5 minutes'], [15, 'Every 15 minutes'], [60, 'Every hour']], 'Together with an open list of pull requests or pipelines, the only network use that you do not start yourself.')}
+      </section>
+      <section>
+        <h3>GitHub</h3>
+        <GitHub />
       </section>
       <section>
         <h3>Diffs and files</h3>

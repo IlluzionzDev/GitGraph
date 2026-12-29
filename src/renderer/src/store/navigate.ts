@@ -46,7 +46,7 @@ export async function goToCommit(path: string, sha: string): Promise<void> {
   if (sha !== WIP && !(await ensureLoaded(path, sha)) && !(await findInHidden(path, sha))) {
     return showError(new Error(`${sha.slice(0, 7)} is not on any branch or tag`))
   }
-  patchRepo(path, { view: { kind: 'graph' }, selection: [sha] })
+  patchRepo(path, { section: 'code', view: { kind: 'graph' }, selection: [sha] })
   requestAnimationFrame(() => revealers.get(path)?.(sha, 'center'))
 }
 
@@ -64,7 +64,7 @@ export function moveSelection(path: string, step: number): void {
 }
 
 export function setView(path: string, view: View): void {
-  patchRepo(path, { view })
+  patchRepo(path, { section: 'code', view })
 }
 
 export function toggleHidden(path: string, refs: string[]): void {

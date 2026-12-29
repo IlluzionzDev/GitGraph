@@ -1,14 +1,16 @@
 # GitGraph: application plan
 
 A cross-platform desktop Git client built around a visual commit graph, in the style of GitKraken.
-It runs entirely on the user's machine: no accounts, no telemetry, no hosted services.
+It runs entirely on the user's machine: no account of its own, no telemetry, no servers. Pull requests
+and pipelines come straight from the service that hosts the repository.
 
 ## 1. Principles
 
-1. **Local only.** The app never makes a network request of its own. The only traffic is what `git`
-   does when the user fetches, pulls, pushes or clones, and a background `git fetch` of the open
-   repository. That runs every minute by default, never asks for a password and can be turned off.
-   The renderer is blocked from the network in code, not just by convention.
+1. **Local first.** Everything about git works without any service. The traffic is what `git` does when
+   the user fetches, pulls, pushes or clones, and a background `git fetch` of the open repository. That
+   runs every minute by default, never asks for a password and can be turned off. The only other
+   requests go to the host of the repository, and only while its pull requests or pipelines are on
+   screen. The renderer is blocked from the network in code, not just by convention.
 2. **Real git.** Every operation runs the system `git`. Hooks, SSH config, credential helpers, commit
    signing and LFS behave exactly as they do in a terminal.
 3. **Nothing hidden.** Every command the app runs is listed in an activity log with its output.
@@ -34,10 +36,15 @@ It runs entirely on the user's machine: no accounts, no telemetry, no hosted ser
 | Files | Blame, file history |
 | Conflicts | Three-way merge view with per-conflict and per-line picks, editable result, continue/skip/abort |
 | Remotes | Add/edit/remove, fetch, pull (ff/merge/rebase), push, force-with-lease, publish, tags |
+| Pull requests | List, filter, search; conversation, checks, files and commits; comments on lines, reviews, viewed files; check out, merge, close, draft; open new ones, from a fork too |
+| Pipelines | Runs with filters, live jobs and steps, logs with search; run again, cancel |
 | Other | Worktrees, submodules, reflog, integrated terminal, undo/redo, themes, activity log |
 
-**Out of scope** because they need a hosted service: pull requests, issues, avatars from Gravatar,
-cloud workspaces, AI features, sign-in, telemetry and auto-update.
+Pull requests and pipelines work with github.com. The rest of the app only knows the types in
+`src/shared/provider.ts`, so another host needs its own folder next to `src/main/github`.
+
+**Out of scope:** issues, avatars from Gravatar, cloud workspaces, AI features, an account for the app
+itself, telemetry and auto-update.
 
 ## 3. Architecture
 
@@ -49,9 +56,11 @@ cloud workspaces, AI features, sign-in, telemetry and auto-update.
 ┌───────────────▼──────────────── main ────────────────┐
 │ git runner · parsers · write queue · undo journal     │
 │ fs watcher · askpass server · pty terminals · settings│
-└───────────────▲──────────────────────────────────────┘
-                │ spawn (argument arrays, never a shell)
-             system git
+│ providers                                             │
+└───────▲───────────────────────────────▲──────────────┘
+        │ spawn (argument arrays,       │ https, while a view
+        │ never a shell)                │ needs it
+    system git                     api.github.com
 ```
 
 | Decision | Choice | Reason |
@@ -62,6 +71,8 @@ cloud workspaces, AI features, sign-in, telemetry and auto-update.
 | Diff view | Custom, virtualised | Line-level staging is awkward to add to an editor component |
 | Highlighting | Shiki in a web worker | VS Code grammars without blocking the UI |
 | State | Zustand | Small, and works outside React for commands and shortcuts |
+| Changes of a pull request | `git fetch` and the app's own diff | Whole files, no limits on size, and the same view as everywhere else |
+| GitHub | GraphQL for pull requests, REST for pipelines | One request for everything on a page. Only REST has pipelines, and unchanged answers are free there |
 
 ### Where things are
 
@@ -69,9 +80,11 @@ cloud workspaces, AI features, sign-in, telemetry and auto-update.
 | --- | --- |
 | `src/shared` | Types, the IPC contract, and logic without side effects: diffs, conflicts, graph layout, history updates |
 | `src/main/git` | One repository. `state` and `refs` read it, `writer` queues changes and records undo steps in `journal`, `repo` has the operations |
+| `src/main/github` | Everything that knows about GitHub: the login, requests, and turning answers into the types of `src/shared/provider.ts` |
 | `src/main` | The window, settings, terminals, credential prompts, file watching and the environment that git runs in |
 | `src/renderer/src/store` | State per tab, refreshing, navigation, commands, menus, and one file of actions per subject |
-| `src/renderer/src/components` | The views. Merge, rebase, blame, history and the terminal are loaded when they are first needed |
+| `src/renderer/src/components` | The views. Merge, rebase, blame, history, the terminal and everything in `hosting` are loaded when they are first needed |
+| `src/renderer/src/lib/liveStore.ts` | Keeps what is on screen fresh, and asks for nothing else |
 
 ### Speed
 
@@ -89,10 +102,37 @@ The rule is to do nothing twice, and never to wait for something that is not nee
 - **Highlighting.** The worker prepares the languages in a file list before a file is opened, and only
   colours a file as far down as the diff goes.
 
+### Pull requests and pipelines
+
+A view says what it shows, and `LiveStore` reads it again for as long as that is on screen. It stops
+when the view closes or the window is hidden, and reads at once when they come back. What was shown
+before is there immediately. How often depends on what is shown: every few seconds for a running
+pipeline, less for one that is done, and never for a log that is complete. After an error the pauses
+get longer, up to five minutes.
+
+- **Versions.** Answers have a version like the rest of the state, so an unchanged one costs no
+  drawing. For pipelines GitHub is told which version the app has, and an answer that nothing changed
+  does not count towards its limit.
+- **Changes.** The commits of a pull request are fetched without making a branch or touching the
+  working tree. A review keeps showing the commit it started on, and says when there are newer ones.
+- **New ones.** What a new pull request would change is worked out by git on this computer, so it is
+  there before anything is pushed. Opening it pushes the branch first if it has to, always to a branch
+  of the same name and never to the one it follows, which is often `main`.
+- **Size.** Lists, files, conversations and logs only draw the rows that can be seen.
+
 ### Processes and safety
 
 - `contextIsolation`, `sandbox`, no `nodeIntegration`, a strict CSP, and an `app://` protocol.
-- All web requests outside the app's own origin are cancelled.
+- All web requests of the renderer outside the app's own origin are cancelled.
+- Requests to GitHub are made by the main process, which only allows its API and the places it keeps
+  images and logs. The token is only sent to the API, never reaches the renderer, and is encrypted with
+  the keychain of the system. Without one it is kept until the app closes. The login of `gh` is used
+  when there is one, and is not copied.
+- Text from a pull request is rebuilt from a list of allowed elements, never inserted as HTML. Its
+  links open in the browser.
+- A branch that follows a remote one with another name, often `main` because it was made from it, is
+  only pushed there after asking. Git does not do that either. What was agreed to is kept in the
+  settings of the branch, as `gitgraph-pushes-to`.
 - Paths are passed after `--`. Ref names starting with `-` are rejected.
 - Writes to a repository are queued one at a time. Reads run with `GIT_OPTIONAL_LOCKS=0`, so a
   background refresh never holds `index.lock` against the user's terminal.
@@ -131,13 +171,16 @@ is a newer commit, and merge choices are dropped when the file has other conflic
 
 ```
 ┌ tabs ────────────────────────────────────────────────────────────┐
-├ repo ▸ branch │ undo redo │ fetch pull push │ branch stash pop … ┤
-├ refs ─────┬ graph / diff / blame / merge / rebase ┬ commit panel ┤
-│ local     │                                       │ details, or  │
-│ remotes   │                                       │ staging      │
-│ stashes … ├ terminal ─────────────────────────────┤              │
+├ code  ┬ branch │ undo redo │ fetch pull push │ branch stash pop …┤
+│ PRs   ├ refs ─────┬ graph / diff / blame / merge  ┬ commit panel ┤
+│ pipe- │ local     │                               │ details, or  │
+│ lines │ remotes   │                               │ staging      │
+│       │ stashes … ├ terminal ─────────────────────┤              │
 └ status bar ──────────────────────────────────────────────────────┘
 ```
+
+The strip on the left switches between the parts of a repository: its code, pull requests and
+pipelines. Each remembers where it was.
 
 ## 5. Build order
 
@@ -149,12 +192,15 @@ is a newer commit, and merge choices are dropped when the file has other conflic
 6. Merge view, rebase view, blame, history
 7. Palette, shortcuts, settings, terminal, activity log
 8. End-to-end tests against the real app, then packaging
+9. Pull requests and pipelines from GitHub
 
 ## 6. Testing
 
 - **Unit:** parsers, graph layout, diff parsing, patch building, conflict parsing, tooltips.
 - **Integration:** every repository operation against temporary repositories with a real `git`, and
   random histories that must stay the same as what `git` reads.
+- **GitHub:** `tests/fake-github.ts` stands in for it on this computer, with git reading commits from
+  a folder. Tests never reach the real one, and never use a real login.
 - **End-to-end:** Playwright drives the built Electron app. Set `GITGRAPH_APP` to the program inside
   a packaged build to run the same tests against that.
 

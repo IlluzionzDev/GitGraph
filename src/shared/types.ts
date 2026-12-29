@@ -296,6 +296,9 @@ export interface Settings {
   refColumnWidth: number
   graphColumnWidth: number
   terminalHeight: number
+  /** Of the list of pipelines, and of the files of a pull request. */
+  pipelineListWidth: number
+  pullFilesWidth: number
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -317,7 +320,9 @@ export const DEFAULT_SETTINGS: Settings = {
   detailWidth: 360,
   refColumnWidth: 170,
   graphColumnWidth: 150,
-  terminalHeight: 240
+  terminalHeight: 240,
+  pipelineListWidth: 400,
+  pullFilesWidth: 290
 }
 
 export interface GitIdentity {
@@ -337,6 +342,8 @@ export type GitErrorCode =
   | 'conflict-markers'
   | 'non-fast-forward'
   | 'no-upstream'
+  /** The branch follows a remote one with another name, and nobody said that it may be pushed there. */
+  | 'other-name'
   | 'not-merged'
   | 'dirty-worktree'
   | 'auth'
@@ -345,6 +352,9 @@ export type GitErrorCode =
   | 'not-a-repo'
   | 'cancelled'
   | 'git-missing'
+  | 'signed-out'
+  | 'offline'
+  | 'rate-limited'
   | 'unknown'
 
 export interface ActivityEntry {

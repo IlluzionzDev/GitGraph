@@ -20,6 +20,8 @@ describe('hints', () => {
     expect(pushHint(state({ ahead: 2, behind: 1 }))).toMatch('has 1 commit that you do not have. Pull first.')
     expect(pushHint(state({ upstreamGone: true }))).toMatch('creates it again')
     expect(pushHint(unpublished)).toMatch('Publishes main')
+    expect(pushHint(state({ name: 'topic', ahead: 2, behind: 1 }, 'topic'))).toMatch(/^topic follows origin\/main\. Asks where to push it/)
+    expect(pushHint(state({ upstream: 'origin/team/main', ahead: 2 }))).toMatch('Asks where to push it')
     expect(pushHint(state({}, null))).toMatch('Check out a branch')
     expect(pushHint(state({}, 'main', []))).toMatch('no remotes')
     expect(pushHint({ ...state(), head: { sha: null, branch: 'main', detached: false } })).toMatch('first commit')

@@ -1,5 +1,5 @@
 import type { FileChange, PullMode, RefInfo, RepoMeta } from '../../../shared/types'
-import { currentBranch } from './branches'
+import { currentBranch, otherUpstream } from './branches'
 import { plural } from './format'
 
 /** Tooltip texts that depend on the state of the repository. */
@@ -41,6 +41,7 @@ export function pushHint(state: State): string {
   if (!head.sha) return 'Make the first commit before you push.'
   if (!head.branch) return 'Check out a branch first.'
   if (!branch?.upstream) return `Publishes ${head.branch} to a remote for the first time.`
+  if (otherUpstream(state, branch)) return `${branch.name} follows ${branch.upstream}. Asks where to push it, unless you chose that before.`
   if (branch.upstreamGone) return `${branch.upstream} no longer exists on the remote. This creates it again.`
   if (branch.behind > 0) return `${branch.upstream} has ${plural(branch.behind, 'commit')} that you do not have. Pull first.`
   if (branch.ahead > 0) return `Uploads ${plural(branch.ahead, 'commit')} from ${branch.name} to ${branch.upstream}.`

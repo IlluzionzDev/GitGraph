@@ -63,6 +63,10 @@ export function buildMenu(send: (command: string) => void): void {
       submenu: [
         item('Command Palette…', 'app.palette', 'CmdOrCtrl+P'),
         separator,
+        item('Code', 'section.code', 'Alt+1'),
+        item('Pull Requests', 'section.pulls', 'Alt+2'),
+        item('Pipelines', 'section.pipelines', 'Alt+3'),
+        separator,
         item('Toggle Left Panel', 'view.sidebar', 'CmdOrCtrl+J'),
         item('Toggle Right Panel', 'view.details', 'CmdOrCtrl+K'),
         item('Toggle Terminal', 'view.terminal', 'Ctrl+`'),
@@ -86,6 +90,7 @@ export function buildMenu(send: (command: string) => void): void {
         item('Push', 'repo.push', 'CmdOrCtrl+Shift+P'),
         separator,
         item('Create Branch…', 'branch.create', 'CmdOrCtrl+B'),
+        item('New Pull Request…', 'pull.new', 'CmdOrCtrl+N'),
         item('Stash Changes…', 'stash.push', 'CmdOrCtrl+Shift+H'),
         item('Pop Latest Stash', 'stash.pop'),
         separator,

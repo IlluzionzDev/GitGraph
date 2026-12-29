@@ -4,7 +4,7 @@ import type { FileChange } from '../../../shared/types'
 import { splitPath } from '../lib/format'
 import { prepareHighlight } from '../lib/highlight'
 import { useRowWindow } from '../lib/useRowWindow'
-import { runCommand } from '../store/commands'
+import { registerFileStepper, runCommand } from '../store/commands'
 import { useApp } from '../store/state'
 import { IconButton } from './bits'
 import { tip } from './Tooltip'
@@ -56,6 +56,21 @@ export function displayOrder<T extends { path: string }>(files: T[], tree: boole
   return tree ? treeRows(files, NONE).flatMap((row) => (row.kind === 'file' ? [row.file] : [])) : files
 }
 
+/** Lets the keyboard step through a list of files. */
+export function useStepper(files: FileChange[], openPath: string | null, open: (file: FileChange) => void): void {
+  const tree = useApp((s) => s.settings.fileTree)
+  useEffect(
+    () =>
+      registerFileStepper((step) => {
+        const order = displayOrder(files, tree)
+        const position = order.findIndex((f) => f.path === openPath)
+        const next = order[position === -1 ? 0 : Math.min(Math.max(position + step, 0), order.length - 1)]
+        if (next) open(next)
+      }),
+    [files, openPath, open, tree]
+  )
+}
+
 const STATUS_LABEL: Record<string, string> = {
   A: 'Added',
   M: 'Modified',
@@ -87,6 +102,10 @@ interface FileListProps<T extends FileChange> {
   onActivate?: (files: T[]) => void
   /** Says what a double-click does. */
   activateHint?: string
+  /** Shown at the end of a row. */
+  badge?: (file: T) => ReactNode
+  /** Files that need no more attention are shown fainter. */
+  isDone?: (file: T) => boolean
 }
 
 function describeFile({ status, oldPath }: FileChange, activateHint: string | undefined): string {
@@ -108,7 +127,7 @@ export function TreeToggle() {
   )
 }
 
-export function FileList<T extends FileChange>({ label, files, openPath, onOpen, onMenu, actions, onActivate, activateHint }: FileListProps<T>) {
+export function FileList<T extends FileChange>({ label, files, openPath, onOpen, onMenu, actions, onActivate, activateHint, badge, isDone }: FileListProps<T>) {
   const tree = useApp((s) => s.settings.fileTree)
   const [closed, setClosed] = useState<ReadonlySet<string>>(NONE)
   const [picked, setPicked] = useState<ReadonlySet<string>>(NONE)
@@ -182,7 +201,7 @@ export function FileList<T extends FileChange>({ label, files, openPath, onOpen,
           return (
             <div
               key={file.path}
-              className={`file-row ${isPicked ? 'is-selected' : ''}`}
+              className={`file-row ${isPicked ? 'is-selected' : ''} ${isDone?.(file) ? 'is-done' : ''}`}
               role="listitem"
               style={style}
               {...tip(file.path, { text: describeFile(file, activateHint), slow: true, beside: true })}
@@ -207,6 +226,7 @@ export function FileList<T extends FileChange>({ label, files, openPath, onOpen,
                   {file.deletions ? <span className="is-removed">−{file.deletions}</span> : null}
                 </span>
               ) : null}
+              {badge?.(file)}
               {actions && <span className="row-actions">{actions(targets(file))}</span>}
             </div>
           )

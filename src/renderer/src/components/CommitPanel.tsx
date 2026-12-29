@@ -3,14 +3,14 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Commit, CommitDetails, DiffSource, FileChange } from '../../../shared/types'
 import { git } from '../lib/api'
 import { formatDate, fullDate, plural, shortSha } from '../lib/format'
-import { commandKeys, registerFileStepper } from '../store/commands'
+import { commandKeys } from '../store/commands'
 import { fileMenu } from '../store/menus'
 import { goToCommit, setView } from '../store/navigate'
 import { WIP, getRepo, useApp, useRepo, useRepoPath } from '../store/state'
 import { onTabClosed } from '../store/tabs'
 import { copy, openMenu, showError } from '../store/ui'
 import { Avatar } from './bits'
-import { FileList, TreeToggle, displayOrder } from './FileList'
+import { FileList, TreeToggle, useStepper } from './FileList'
 import { tip } from './Tooltip'
 
 const CACHE_LIMIT = 200
@@ -77,20 +77,6 @@ function Signature({ path, sha }: { path: string; sha: string }) {
 function useOpenPath(matches: (source: DiffSource) => boolean): string | null {
   const view = useRepo((r) => r.view)
   return view.kind === 'diff' && matches(view.source) ? view.source.path : null
-}
-
-function useStepper(files: FileChange[], openPath: string | null, open: (file: FileChange) => void): void {
-  const tree = useApp((s) => s.settings.fileTree)
-  useEffect(
-    () =>
-      registerFileStepper((step) => {
-        const order = displayOrder(files, tree)
-        const position = order.findIndex((f) => f.path === openPath)
-        const next = order[position === -1 ? 0 : Math.min(Math.max(position + step, 0), order.length - 1)]
-        if (next) open(next)
-      }),
-    [files, openPath, open, tree]
-  )
 }
 
 export function FileListHeader({ files }: { files: FileChange[] }) {

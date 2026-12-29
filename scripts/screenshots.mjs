@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { hostname, tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { _electron } from '@playwright/test'
+import { putOnGitHub, sharedCopy } from './demo-github.mjs'
 import { buildConflict, buildDemo, buildSecond } from './demo-repo.mjs'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -15,6 +16,8 @@ const dir = realpathSync(mkdtempSync(join(tmpdir(), 'gitgraph-screenshots-')))
 const demo = buildDemo(join(dir, 'work'))
 const second = buildSecond(join(dir, 'work'))
 const conflicted = buildConflict(demo, join(dir, 'conflict'))
+const hosted = buildDemo(join(dir, 'hosted'))
+const { github, env: onGitHub } = await putOnGitHub(hosted, sharedCopy(hosted))
 mkdirSync(OUT, { recursive: true })
 
 /** The top of one part of the window, in the shape all cropped pictures share. */
@@ -65,13 +68,14 @@ async function save(page, name, crop) {
 }
 
 /** Opens the app on these repositories, hands over its page, and closes it again. */
-async function withApp({ tabs, size, settings }, play) {
+async function withApp({ tabs, size, settings, env }, play) {
   const profile = mkdtempSync(join(dir, 'profile-'))
   writeFileSync(join(profile, 'settings.json'), JSON.stringify({ openTabs: tabs, activeTab: tabs[0], autoFetchMinutes: 0, ...settings }))
   const app = await _electron.launch({
     ...(process.env.GITGRAPH_APP ? { executablePath: process.env.GITGRAPH_APP } : { args: [ROOT] }),
     cwd: ROOT,
-    env: { ...process.env, SHELL: '/bin/sh', GIT_CONFIG_GLOBAL: '/dev/null', GITGRAPH_USER_DATA: profile, GITGRAPH_HIDDEN: '1', GITGRAPH_SKIP_SHELL_ENV: '1' }
+    // Nothing answers at this address, so that no picture shows a real login.
+    env: { ...process.env, GITGRAPH_GITHUB_API: 'http://127.0.0.1:9', GITGRAPH_GITHUB_TOKEN: '', SHELL: '/bin/sh', GIT_CONFIG_GLOBAL: '/dev/null', GITGRAPH_USER_DATA: profile, GITGRAPH_HIDDEN: '1', GITGRAPH_SKIP_SHELL_ENV: '1', ...env }
   })
   try {
     const page = await app.firstWindow()
@@ -138,6 +142,29 @@ const SCENES = {
       await page.getByLabel('Merge result').evaluate((result) => result.scrollTo(0, result.scrollHeight))
     }
   },
+  'pull-request': {
+    size: [1180, 860],
+    crop: { selector: '.section' },
+    tabs: [hosted, second],
+    env: onGitHub,
+    async play(page) {
+      await page.getByRole('button', { name: 'Pull requests' }).click()
+      await page.locator('.pull-row', { hasText: 'Show the tide as a chart' }).click()
+      await page.getByRole('tab', { name: /^Files/ }).click()
+      await page.locator('.note-box').first().waitFor()
+    }
+  },
+  pipelines: {
+    size: [1180, 860],
+    crop: { selector: '.section' },
+    tabs: [hosted, second],
+    env: onGitHub,
+    async play(page) {
+      await page.getByRole('button', { name: 'Pipelines' }).click()
+      await page.locator('.pipeline-row', { hasText: 'Show the tide' }).first().click()
+      await page.locator('.log-line').first().waitFor()
+    }
+  },
   'drag-to-merge': {
     crop: { selector: '.graph' },
     async play(page) {
@@ -171,8 +198,8 @@ const SCENES = {
 }
 
 async function take(name) {
-  const { tabs = TABS, size = [1440, 900], settings, crop, play, keepPointer } = SCENES[name]
-  await withApp({ tabs, size, settings: { ...DEFAULTS, ...settings } }, async (page) => {
+  const { tabs = TABS, size = [1440, 900], settings, env, crop, play, keepPointer } = SCENES[name]
+  await withApp({ tabs, size, env, settings: { ...DEFAULTS, ...settings } }, async (page) => {
     await play(page)
     // Somewhere that highlights nothing.
     if (!keepPointer) await page.mouse.move(500, 4)
@@ -190,5 +217,6 @@ try {
   }
   await Promise.all([worker(), worker(), worker()])
 } finally {
+  github.stop()
   rmSync(dir, { recursive: true, force: true })
 }

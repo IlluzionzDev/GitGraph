@@ -9,3 +9,8 @@ export function currentBranch({ head, refs }: Pick<RepoMeta, 'head' | 'refs'>): 
   }
   return last.branch
 }
+
+/** The remote branch that a local one follows, if it has another name. Push asks before it goes there. */
+export function otherUpstream({ remotes }: Pick<RepoMeta, 'remotes'>, { name, upstream }: RefInfo): string | null {
+  return upstream && !remotes.some((remote) => upstream === `${remote.name}/${name}`) ? upstream : null
+}

@@ -7,8 +7,9 @@ import { BottomPanel } from './BottomPanel'
 import { CommitPanel } from './CommitPanel'
 import { CurrentDiff } from './diff/DiffView'
 import { Graph } from './graph/Graph'
-import { BlameView, HistoryView, MergeView, RebaseView } from './onDemand'
+import { BlameView, HistoryView, MergeView, Pipelines, Pulls, RebaseView } from './onDemand'
 import { OperationBar } from './OperationBar'
+import { Rail } from './Rail'
 import { Sidebar } from './Sidebar'
 import { StagingPanel } from './StagingPanel'
 import { StatusBar } from './StatusBar'
@@ -33,28 +34,15 @@ function MainView() {
   }
 }
 
-/** Everything below the tabs, for the repository that is open. */
-export function Repository() {
+/** The graph, the files that have changed and everything else that git knows. */
+function Code() {
   const path = useRepoPath()
-  const error = useRepo((r) => r.error)
   const wip = useRepo((r) => r.selection.includes(WIP))
   const rebasing = useRepo((r) => r.view.kind === 'rebase')
   const sidebar = useApp((s) => s.sidebar)
   const details = useApp((s) => s.details)
   const sidebarWidth = useApp((s) => s.settings.sidebarWidth)
   const detailWidth = useApp((s) => s.settings.detailWidth)
-  if (error) {
-    return (
-      <div className="empty">
-        <p className="empty-title">This repository could not be loaded</p>
-        <p>{error}</p>
-        <div className="button-row">
-          <button type="button" className="button" onClick={() => void refresh(path)}>Try again</button>
-          <button type="button" className="button" onClick={() => closeTab(path)}>Close tab</button>
-        </div>
-      </div>
-    )
-  }
   return (
     <>
       <Toolbar />
@@ -76,6 +64,40 @@ export function Repository() {
             <aside className="details" style={{ width: detailWidth }}>{wip ? <StagingPanel key={path} /> : <CommitPanel />}</aside>
           </>
         )}
+      </div>
+    </>
+  )
+}
+
+/** Everything below the tabs, for the repository that is open. */
+export function Repository() {
+  const path = useRepoPath()
+  const error = useRepo((r) => r.error)
+  const section = useRepo((r) => r.section)
+  if (error) {
+    return (
+      <div className="empty">
+        <p className="empty-title">This repository could not be loaded</p>
+        <p>{error}</p>
+        <div className="button-row">
+          <button type="button" className="button" onClick={() => void refresh(path)}>Try again</button>
+          <button type="button" className="button" onClick={() => closeTab(path)}>Close tab</button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <>
+      <div className="repository">
+        <Rail />
+        <div className="section">
+          {section === 'code' ? <Code /> : (
+            <>
+              <main className="view">{section === 'pulls' ? <Pulls key={path} /> : <Pipelines key={path} />}</main>
+              <BottomPanel />
+            </>
+          )}
+        </div>
       </div>
       <StatusBar />
     </>
