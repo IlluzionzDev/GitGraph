@@ -62,9 +62,11 @@ test('discards after confirmation and restores with undo', async ({ repo, launch
   await file(page, 'Unstaged files', 'a.txt').hover()
   await page.getByRole('button', { name: 'Discard changes' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Discard changes' }).click()
-  await expect.poll(() => repo.read('a.txt')).toBe('one\n')
+  // Git removes a file before it writes the new one, so for a moment there is nothing to read.
+  const holds = (text: string): Promise<void> => expect(() => expect(repo.read('a.txt')).toBe(text)).toPass({ timeout: 5000 })
+  await holds('one\n')
   await page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
-  await expect.poll(() => repo.read('a.txt')).toBe('changed\n')
+  await holds('changed\n')
 })
 
 test('amends with the previous message filled in', async ({ repo, launch }) => {
